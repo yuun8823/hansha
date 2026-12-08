@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="反射読み">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#14161f">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="apple-touch-icon.png">
+<title>モンスト反射読み</title>
+<meta name="description" content="モンスターストライクのスクリーンショットを読み込み、手番キャラの位置と狙う方向から、壁・敵・ブロックでの反射経路を画面上に線で描くスマホ向けツール。敵の当たり判定は円で置き、中心と半径を自分で調整できる。反射タイプと貫通タイプを切り替えられ、反射回数を指定して到達点を表示する。弾道予測、軌道シミュレーター、ガイド表示ツール。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* 1画面アプリ: 上=ヘッダー / 中=スクショ+経路キャンバス / 下=モード別の調整パネル+モード切替タブ。単一のダークテーマ。 */
+:root{--bg:#14161f;--panel:#1e2230;--line:#343b56;--text:#eef0f7;--muted:#9aa3bd;--ball:#ffb224;--enemy:#ff5d7a;--block:#5cc8ff;
+--font:"Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:500 14px/1.4 var(--font);display:flex;flex-direction:column;overflow:hidden;-webkit-user-select:none;user-select:none;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px;cursor:pointer}
+button:active{background:var(--line)}
+:focus-visible{outline:2px solid var(--ball);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid var(--line)}
+header h1{font-size:16px;font-weight:700;margin:0;flex:1;letter-spacing:.04em}
+.pick{background:var(--ball);color:#1a1300;border:0;border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+.pick:focus-within{outline:2px solid #fff;outline-offset:2px}
+</style>
+<header>
+  <h1>反射読み</h1>
+  <label class="pick" for="file">スクショを選ぶ<input type="file" id="file" accept="image/*"></label>
+</header>
+
+<style>
+#stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;padding:6px}
+#cv{touch-action:none;display:block;border-radius:4px}
+#loupe{position:absolute;top:10px;left:10px;width:130px;height:130px;border-radius:50%;border:2px solid #fff;box-shadow:0 4px 16px rgba(0,0,0,.6);display:none;pointer-events:none;background:#000}
+#loupe.right{left:auto;right:10px}
+#sample{position:absolute;top:10px;right:12px;background:rgba(0,0,0,.6);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--muted)}
+</style>
+<main id="stage">
+  <canvas id="cv" aria-label="スクリーンショットと反射経路"></canvas>
+  <canvas id="loupe" width="260" height="260" aria-hidden="true"></canvas>
+  <span id="sample">サンプル画面</span>
+</main>
+
+<style>
+#panel{border-top:1px solid var(--line);padding:8px 16px;min-height:128px}
+.pane{display:none;flex-direction:column;gap:8px}
+.pane.on{display:flex}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.row>span.k{color:var(--muted);font-size:12px;min-width:3.2em}
+.row>output{min-width:4.2em;text-align:right}
+.hint{color:var(--muted);font-size:12px;margin:0}
+input[type=range]{flex:1;min-width:120px;accent-color:var(--ball);height:30px}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent;padding:8px 14px}
+.seg button[aria-pressed=true]{background:var(--ball);color:#1a1300;font-weight:700}
+.step{display:flex;align-items:center;gap:6px}
+.step button,.nudge button{min-width:40px;padding:6px}
+.step output{min-width:2em;text-align:center;font-weight:700;font-size:16px}
+.nudge{display:flex;gap:4px}
+.grow{flex:1}
+.danger{border-color:var(--enemy);color:var(--enemy)}
+label.chk{display:flex;align-items:center;gap:6px}
+label.chk input{width:18px;height:18px;accent-color:var(--ball)}
+</style>
+<section id="panel">
+  <div class="pane on" id="p-aim">
+    <div class="row">
+      <div class="seg" role="group" aria-label="撃種">
+        <button id="tReflect" aria-pressed="true">反射</button><button id="tPierce" aria-pressed="false">貫通</button>
+      </div>
+      <span class="grow"></span>
+      <span class="k">反射回数</span>
+      <div class="step"><button id="nDec" aria-label="反射回数を減らす">−</button><output id="nOut">4</output><button id="nInc" aria-label="反射回数を増やす">＋</button></div>
+    </div>
+    <div class="row">
+      <span class="k">角度</span>
+      <div class="nudge"><button data-a="-1">−1°</button><button data-a="-0.1">−0.1°</button><button data-a="0.1">＋0.1°</button><button data-a="1">＋1°</button></div>
+      <span class="grow"></span><output id="aOut">0.0°</output>
+    </div>
+    <p class="hint">画面をなぞると、自キャラからその方向へ撃ちます。ゲームの矢印に合わせるときは、赤い先端の側をなぞってください。</p>
+  </div>
+
+  <div class="pane" id="p-ball">
+    <div class="row"><span class="k">微調整</span><div class="nudge" data-n="1"><button data-d="-1,0">◀</button><button data-d="0,-1">▲</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button></div></div>
+    <p class="hint">画面のどこをドラッグしても自キャラが動きます。黄色い円の中心をキャラの中心に合わせてください。円の大きさは当たり判定の実測値で固定していて、キャラの見た目より小さめです。</p>
+  </div>
+
+  <div class="pane" id="p-enemy">
+    <div class="row"><span class="k">半径</span><input type="range" id="eR"><output id="eROut"></output></div>
+    <div class="row"><span class="k">中心</span><div class="nudge" data-n="1"><button data-d="-1,0">◀</button><button data-d="0,-1">▲</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button></div>
+      <span class="grow"></span><button id="eDel" class="danger">削除</button><button id="eClr">全消去</button></div>
+    <div class="row"><span class="k">反射面</span><div class="seg" role="group" aria-label="敵での反射のしかた"><button id="eAxis" aria-pressed="true">縦横(ギザギザ)</button><button id="eCirc" aria-pressed="false">円</button></div></div>
+    <p class="hint" id="eHint">HPゲージが見えている敵には、読み込み時に仮の円を置きます。大きさと位置は目安なので合わせ直してください。空いた場所をタップで追加、円をタップで選択、ドラッグで移動。</p>
+  </div>
+
+  <div class="pane" id="p-block">
+    <div class="row"><span class="k">幅</span><input type="range" id="kW"><output id="kWOut"></output></div>
+    <div class="row"><span class="k">高さ</span><input type="range" id="kH"><output id="kHOut"></output></div>
+    <div class="row"><div class="nudge" data-n="1"><button data-d="-1,0">◀</button><button data-d="0,-1">▲</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button></div>
+      <label class="chk" for="anti"><input type="checkbox" id="anti">アンチブロック</label>
+      <span class="grow"></span><button id="kDel" class="danger">削除</button></div>
+    <p class="hint">ブロック(赤茶色の天面のものと灰色のもの)は読み込み時に自動で置きます。足りない分は空いた場所をタップで追加、違うものは選んで削除してください。</p>
+  </div>
+
+  <div class="pane" id="p-wall">
+    <p class="hint">白い枠は、キャラの中心(経路の線)が折り返す位置です。スクショを読み込むとHPバーの位置から自動で合わせます。ずれているときだけ4辺をドラッグして直してください。</p>
+    <div class="row"><button id="wReset">枠を初期位置に戻す</button></div>
+  </div>
+</section>
+
+<style>
+nav{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border-top:1px solid var(--line)}
+nav button{border:0;border-radius:0;background:transparent;padding:12px 2px;color:var(--muted);border-top:3px solid transparent;min-height:48px}
+nav button[aria-pressed=true]{color:var(--text);font-weight:700;border-top-color:var(--ball)}
+</style>
+<nav aria-label="モード">
+  <button data-m="aim" aria-pressed="true">狙う</button>
+  <button data-m="ball" aria-pressed="false">自キャラ</button>
+  <button data-m="enemy" aria-pressed="false">敵</button>
+  <button data-m="block" aria-pressed="false">ブロック</button>
+  <button data-m="wall" id="tabWall" aria-pressed="false" hidden>壁</button>
+</nav>
+
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d'),lp=$('loupe'),lctx=lp.getContext('2d'),stage=$('stage');
+const C={ball:'#ffb224',enemy:'#ff5d7a',block:'#5cc8ff'};
+const DEF_WF={l:0,t:.174,r:1,b:.694}; // 1170x2532の画面録画から測ったステージ範囲
+const BALL_R=.0467; // 自キャラの半径(画面幅に対する割合)。動画の壁反射から実測した固定値
+const S={img:null,W:900,H:1600,wall:{l:0,t:0,r:0,b:0},ball:{x:0,y:0,r:0},theta:-Math.PI/3,type:'reflect',n:4,anti:false,
+  enemies:[],blocks:[],mode:'aim',selE:-1,selB:-1,lastER:0,eN:'axis'};
+let pref={wf:{...DEF_WF},br:.0467,n:4,type:'reflect',anti:false,eN:'axis'};
+try{Object.assign(pref,JSON.parse(localStorage.getItem('hansha-pref3')||'{}'))}catch(e){}
+function save(){
+  pref={wf:{l:S.wall.l/S.W,t:S.wall.t/S.H,r:S.wall.r/S.W,b:S.wall.b/S.H},br:S.ball.r/S.W,n:S.n,type:S.type,anti:S.anti,eN:S.eN};
+  try{localStorage.setItem('hansha-pref3',JSON.stringify(pref))}catch(e){}
+}
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+/* ---------- 初期化 ---------- */
+let chipT=0;
+/* HPバー上端の金色の線(画面幅いっぱい)を探す。壁の位置はどのステージでもこの線と画面幅から決まる。 */
+function detectHp(img,W,H){
+  try{
+    const n=160,c=document.createElement('canvas');c.width=n;c.height=H;
+    const x=c.getContext('2d');x.drawImage(img,0,0,n,H);
+    const d=x.getImageData(0,0,n,H).data;
+    const fr=y=>{let k=0;for(let i=y*n*4,e=i+n*4;i<e;i+=4){const r=d[i],g=d[i+1],b=d[i+2];if(r>170&&g>110&&g<r&&b<110&&r-b>90)k++}return k/n};
+    for(let y=Math.floor(Math.max(H*.4,W));y<H-5;y++){
+      if(fr(y)>=.95){let m=0;for(let j=1;j<=4;j++)if(fr(y+j)>=.9)m++;if(m>=2)return y}
+    }
+  }catch(e){}
+  return -1;
+}
+/* 赤茶色の天面を持つブロックを色で探す。天面のかたまりを見つけ、横に画面幅の1/8ずつ隣も確かめる。
+   当たり判定は一辺が画面幅の1/8の正方形として置く。 */
+function detectBlocks(img,W,H,wall){
+  try{
+    const n=234,sc=W/n,h=Math.round(H/sc),c=document.createElement('canvas');c.width=n;c.height=h;
+    const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,0,0,n,h);
+    const d=x.getImageData(0,0,n,h).data,m=new Uint8Array(n*h);
+    const y0=Math.max(0,Math.floor(wall.t/sc)),y1=Math.min(h,Math.ceil(wall.b/sc));
+    for(let yy=y0;yy<y1;yy++)for(let xx=0;xx<n;xx++){
+      const i=(yy*n+xx)*4,r=d[i],g=d[i+1],b=d[i+2];
+      if(r>=118&&r<=178&&r-g>=22&&r-g<=62&&Math.abs(g-b)<=16&&b>=80)m[yy*n+xx]=1;
+    }
+    const seen=new Uint8Array(n*h),found=[],lo=.05*n,hi=.105*n;
+    for(let s0=y0*n;s0<y1*n;s0++){
+      if(!m[s0]||seen[s0])continue;
+      let minx=n,maxx=0,miny=h,maxy=0,area=0;const st=[s0];seen[s0]=1;
+      while(st.length){
+        const p=st.pop(),px=p%n,py=(p-px)/n;area++;
+        if(px<minx)minx=px;if(px>maxx)maxx=px;if(py<miny)miny=py;if(py>maxy)maxy=py;
+        if(px>0&&m[p-1]&&!seen[p-1]){seen[p-1]=1;st.push(p-1)}
+        if(px<n-1&&m[p+1]&&!seen[p+1]){seen[p+1]=1;st.push(p+1)}
+        if(py>0&&m[p-n]&&!seen[p-n]){seen[p-n]=1;st.push(p-n)}
+        if(py<h-1&&m[p+n]&&!seen[p+n]){seen[p+n]=1;st.push(p+n)}
+      }
+      const bw=maxx-minx+1,bh=maxy-miny+1;
+      if(bw>=lo&&bw<=hi&&bh>=lo&&bh<=hi*1.25&&area/(bw*bh)>=.62)found.push({x:(minx+bw/2)*sc,y:(miny+bh/2)*sc});
+    }
+    const frac=(cx,cy)=>{const k=Math.round(.03*n),px=Math.round(cx/sc),py=Math.round(cy/sc);let a=0,t=0;
+      for(let yy=py-k;yy<=py+k;yy++)for(let xx=px-k;xx<=px+k;xx++){if(xx<0||xx>=n||yy<0||yy>=h)continue;t++;a+=m[yy*n+xx]}
+      return t?a/t:0};
+    for(let i=0;i<found.length;i++){const f=found[i];
+      for(const dx of [-W/8,W/8]){const p={x:f.x+dx,y:f.y};
+        if(p.x<0||p.x>W||found.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<W/16))continue;
+        if(frac(p.x,p.y)>=.5)found.push(p)}}
+    const s=W/8,off=.016*W;
+    const blocks=found.map(f=>({x:f.x-s/2,y:f.y+off-s/2,w:s,h:s}));
+    // 灰色のブロック(1): マスごとに「青みがかった灰色の面+足元の黒い帯」がそろう位置を探す
+    const n2=390,s2=W/n2,h2=Math.round(H/s2),c2=document.createElement('canvas');c2.width=n2;c2.height=h2;
+    const x2=c2.getContext('2d');x2.imageSmoothingQuality='high';x2.drawImage(img,0,0,n2,h2);
+    const e=x2.getImageData(0,0,n2,h2).data,m1=n2+1,A=new Uint32Array(m1*(h2+1)),B=new Uint32Array(m1*(h2+1));
+    for(let yy=0;yy<h2;yy++){let ra=0,rb=0;for(let xx=0;xx<n2;xx++){
+      const i=(yy*n2+xx)*4,r=e[i],g=e[i+1],b=e[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+      if(mx-mn<=36&&b-r>=6&&b-r<=36&&b>=g-2&&mx>=22&&mx<=205)ra++;if(mx<26)rb++;
+      A[(yy+1)*m1+xx+1]=A[yy*m1+xx+1]+ra;B[(yy+1)*m1+xx+1]=B[yy*m1+xx+1]+rb}}
+    const fr=(T,xa,ya,xb,yb)=>{xa=Math.max(0,Math.min(n2,Math.round(xa)));xb=Math.max(0,Math.min(n2,Math.round(xb)));ya=Math.max(0,Math.min(h2,Math.round(ya)));yb=Math.max(0,Math.min(h2,Math.round(yb)));
+      const ar=(xb-xa)*(yb-ya);return ar<=0?0:(T[yb*m1+xb]-T[ya*m1+xb]-T[yb*m1+xa]+T[ya*m1+xa])/ar};
+    const S2=n2/8,cs=[];
+    for(let yy=Math.floor(wall.t/s2)-2;yy<=Math.floor(wall.b/s2-S2)+2;yy++)for(let xx=Math.floor(-S2/2);xx<=Math.floor(n2-S2/2);xx++){
+      const a=fr(A,xx+.012*n2,yy+.012*n2,xx+S2-.012*n2,yy+S2-.022*n2);if(a<.85)continue;
+      const k=fr(B,xx+.015*n2,yy+S2-.012*n2,xx+S2-.015*n2,yy+S2+.003*n2);if(k<.55)continue;
+      cs.push([a+k,xx,yy])}
+    cs.sort((p,q)=>q[0]-p[0]);const gs=[];
+    for(const q of cs){if(gs.some(o=>Math.abs(q[1]-o.cx)<=S2*.6&&Math.abs(q[2]-o.cy)<=S2*.6))continue;
+      const grp=cs.filter(t=>Math.abs(t[1]-q[1])<=S2*.6&&Math.abs(t[2]-q[2])<=S2*.6&&t[0]>=q[0]-.03);
+      gs.push({cx:q[1],cy:q[2],x:grp.reduce((u,t)=>u+t[1],0)/grp.length,y:grp.reduce((u,t)=>u+t[2],0)/grp.length})}
+    for(const o of gs){if(o.x<0||o.x+S2>n2){const nb=gs.filter(q=>q!==o&&q.x>=0&&q.x+S2<=n2&&Math.abs(q.y-o.y)<.3*S2).sort((p,q)=>Math.abs(p.x-o.x)-Math.abs(q.x-o.x))[0];
+      if(nb){o.x=nb.x+Math.round((o.x-nb.x)/S2)*S2;o.y=nb.y}}}
+    for(const o of gs){const bx=o.x*s2,by=o.y*s2;if(!blocks.some(q=>Math.abs(q.x-bx)<s/2&&Math.abs(q.y-by)<s/2))blocks.push({x:bx,y:by,w:s,h:s})}
+    // 灰色のブロック(2): エフェクトが重なって(1)で拾えないもの。暗い灰色が詰まった四角を窓で探し、同じ段のブロックに横位置をそろえる
+    const G=new Uint8Array(n*h);
+    for(let yy=y0;yy<y1;yy++)for(let xx=0;xx<n;xx++){
+      const i=(yy*n+xx)*4,r=d[i],g=d[i+1],b=d[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+      if(mx-mn<=34&&b-r>=6&&b-r<=34&&mx>=28&&mx<=135&&b>=g)G[yy*n+xx]=1;
+    }
+    const n1=n+1,I=new Uint32Array(n1*(h+1));
+    for(let yy=0;yy<h;yy++){let row=0;for(let xx=0;xx<n;xx++){row+=G[yy*n+xx];I[(yy+1)*n1+xx+1]=I[yy*n1+xx+1]+row}}
+    const ww=Math.round(.1*n),hh=Math.round(.065*n),hw=ww>>1,hv=hh>>1;
+    const box=(cx,cy)=>{const xa=Math.max(0,cx-hw),xb=Math.min(n,cx-hw+ww),ya=Math.max(0,cy-hv),yb=Math.min(h,cy-hv+hh);
+      return (I[yb*n1+xb]-I[ya*n1+xb]-I[yb*n1+xa]+I[ya*n1+xa])/(ww*hh)};
+    const cand=[];
+    for(let yy=y0;yy<y1;yy++)for(let xx=0;xx<n;xx++){const v=box(xx,yy);if(v>=.8)cand.push([v,xx,yy])}
+    cand.sort((a,b)=>b[0]-a[0]);const picked=[];
+    for(const q of cand){if(!picked.some(p=>Math.abs(p[1]-q[1])<ww&&Math.abs(p[2]-q[2])<hh*2))picked.push(q)}
+    for(const p of picked){
+      const grp=cand.filter(q=>Math.abs(p[1]-q[1])<ww&&Math.abs(p[2]-q[2])<hh*2&&q[0]>=p[0]-.05);
+      let cx=grp.reduce((a,q)=>a+q[1],0)/grp.length*sc,cy=grp.reduce((a,q)=>a+q[2],0)/grp.length*sc-.0145*W;
+      const near=blocks.filter(q=>Math.abs(q.y+s/2-cy)<.04*W).sort((a,b)=>Math.abs(a.x+s/2-cx)-Math.abs(b.x+s/2-cx))[0];
+      if(near){const k=Math.round((cx-(near.x+s/2))/s);if(k===0)continue;cx=near.x+s/2+k*s;cy=near.y+s/2}
+      if(blocks.some(q=>Math.abs(q.x+s/2-cx)<s*.6&&Math.abs(q.y+s/2-cy)<s*.6))continue;
+      if(fr(A,(cx-.4*s)/s2,(cy-.4*s)/s2,(cx+.4*s)/s2,(cy+.3*s)/s2)<.5)continue;
+      blocks.push({x:cx-s/2,y:cy-s/2,w:s,h:s});
+    }
+    return blocks;
+  }catch(e){return []}
+}
+/* 敵の足元にあるHPゲージ(白い縁のカプセル)を探し、その少し上に仮の円を置く。位置と大きさは目安。 */
+function detectEnemies(img,W,H,wall){
+  try{
+    const n=780,sc=W/n,h=Math.round(H/sc),c=document.createElement('canvas');c.width=n;c.height=h;
+    const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,0,0,n,h);
+    const d=x.getImageData(0,0,n,h).data;
+    const y0=Math.max(0,Math.floor(wall.t/sc)-10),y1=Math.min(h,Math.floor(wall.b/sc));
+    const wh=(xx,yy)=>{const i=(yy*n+xx)*4,r=d[i],g=d[i+1],b=d[i+2],mn=Math.min(r,g,b);return mn>=165&&Math.max(r,g,b)-mn<=50};
+    const dk=(xx,yy)=>{const i=(yy*n+xx)*4,r=d[i],g=d[i+1],b=d[i+2];return Math.max(r,g,b)<=70||(r>=150&&g>=125&&b<=100&&r-b>=80)};
+    const L=Math.round(.04*n),runs=[];
+    for(let yy=y0;yy<y1;yy++){let xx=0;while(xx<n){if(wh(xx,yy)){let x2=xx;while(x2<n&&wh(x2,yy))x2++;if(x2-xx>=L&&x2-xx<=.085*n)runs.push([yy,xx,x2]);xx=x2}else xx++}}
+    const out=[];
+    for(let i=0;i<runs.length;i++){const a=runs[i];
+      for(let j=i+1;j<runs.length;j++){const b=runs[j],dy=b[0]-a[0];
+        if(dy>.018*n)break;if(dy<.009*n)continue;
+        if(Math.abs(a[1]-b[1])>.012*n||Math.abs(a[2]-b[2])>.012*n)continue;
+        const xa=Math.max(a[1],b[1])+2,xb=Math.min(a[2],b[2])-2;let t=0,k=0;
+        for(let yy=a[0]+2;yy<b[0]-1;yy++)for(let xx=xa;xx<xb;xx++){t++;if(dk(xx,yy))k++}
+        if(!t||k/t<.7)continue;
+        const cx=(a[1]+a[2]+b[1]+b[2])/4*sc,cy=(a[0]+b[0])/2*sc;
+        if(out.every(o=>Math.abs(cx-o.gx)>.03*W||Math.abs(cy-o.gy)>.02*W))out.push({gx:cx,gy:cy});
+      }}
+    return out.map(o=>({x:o.gx,y:o.gy-.085*W,r:.07*W}));
+  }catch(e){return []}
+}
+function setWall(wf){S.wall={l:wf.l*S.W,t:wf.t*S.H,r:wf.r*S.W,b:wf.b*S.H}}
+function init(W,H,img){
+  S.img=img;S.W=W;S.H=H;setWall(pref.wf);
+  let auto=false;
+  if(img){const y=detectHp(img,W,H);if(y>0){S.wall={l:0,t:Math.max(0,y-1.1245*W),r:W,b:y};auto=true}}
+  S.n=pref.n;S.type=pref.type;S.anti=pref.anti;S.eN=pref.eN;
+  const w=S.wall;
+  S.ball={x:(w.l+w.r)/2,y:w.b-(w.b-w.t)*.18,r:BALL_R*W};
+  S.enemies=[];S.blocks=[];S.selE=S.selB=-1;S.lastER=W*.09;
+  if(img){S.blocks=detectBlocks(img,W,H,S.wall);S.enemies=detectEnemies(img,W,H,S.wall)}
+  if(!img){
+    const fw=w.r-w.l,fh=w.b-w.t;
+    S.enemies=[{x:w.l+fw*.3,y:w.t+fh*.22,r:W*.09},{x:w.l+fw*.72,y:w.t+fh*.3,r:W*.07},{x:w.l+fw*.5,y:w.t+fh*.52,r:W*.12}];
+    S.blocks=[{x:w.l+fw*.12,y:w.t+fh*.6,w:W*.11,h:W*.11}];
+  }
+  const rng=(el,a,b)=>{el.min=a;el.max=b;el.step=W/2000};
+  rng($('eR'),W*.01,W*.4);rng($('kW'),W*.02,W*.7);rng($('kH'),W*.02,W*.7);
+  const chip=$('sample');chip.style.display='';clearTimeout(chipT);
+  chip.textContent=!img?'サンプル画面':auto?'枠を自動で合わせました'+(S.blocks.length?'。ブロック'+S.blocks.length+'個':'')+(S.enemies.length?'。敵'+S.enemies.length+'体を仮置き':''):'枠を自動で合わせられませんでした。壁タブで合わせてください';
+  if(img&&auto)chipT=setTimeout(()=>{chip.style.display='none'},3500);
+  $('tabWall').hidden=!(img&&!auto); // 壁の位置は全ステージ共通。自動認識に失敗したときだけ手動調整を出す
+  if($('tabWall').hidden&&S.mode==='wall')document.querySelector('nav button[data-m="aim"]').click();
+  layout();
+}
+
+/* ---------- 経路計算 ----------
+   自キャラを半径rの円として扱い、中心の軌跡を求める。
+   壁: 枠をrだけ内側に縮めた矩形 / 敵: 半径(敵+r)の円 / ブロック: rだけ膨らませた矩形(角も四角。ガイドの実測では角の近くでも面と同じ反射だった)。 */
+function rayCircle(p,d,cx,cy,rho){
+  const ox=p.x-cx,oy=p.y-cy,b=ox*d.x+oy*d.y,cc=ox*ox+oy*oy-rho*rho,disc=b*b-cc;
+  if(disc<0)return null;
+  const t=-b-Math.sqrt(disc);
+  if(t<=1e-6)return null;
+  return {t,nx:(ox+d.x*t)/rho,ny:(oy+d.y*t)/rho};
+}
+function rayBox(p,d,x0,y0,x1,y1){
+  let tmin=-Infinity,tmax=Infinity,nx=0,ny=0;
+  if(Math.abs(d.x)<1e-12){if(p.x<x0||p.x>x1)return null}
+  else{let a=(x0-p.x)/d.x,b=(x1-p.x)/d.x;if(a>b){const s=a;a=b;b=s}
+    if(a>tmin){tmin=a;nx=d.x>0?-1:1;ny=0}tmax=Math.min(tmax,b)}
+  if(Math.abs(d.y)<1e-12){if(p.y<y0||p.y>y1)return null}
+  else{let a=(y0-p.y)/d.y,b=(y1-p.y)/d.y;if(a>b){const s=a;a=b;b=s}
+    if(a>tmin){tmin=a;nx=0;ny=d.y>0?-1:1}tmax=Math.min(tmax,b)}
+  if(tmin>tmax||tmin<=1e-6)return null;
+  return {t:tmin,nx,ny};
+}
+function trace(){
+  const r=S.ball.r,w=S.wall,bx={l:w.l+r,r:w.r-r,t:w.t+r,b:w.b-r};
+  const out={pts:[],hitE:new Map(),crossE:new Set()};
+  if(bx.r<=bx.l||bx.b<=bx.t)return out;
+  let p={x:clamp(S.ball.x,bx.l,bx.r),y:clamp(S.ball.y,bx.t,bx.b)},d={x:Math.cos(S.theta),y:Math.sin(S.theta)};
+  out.pts.push({x:p.x,y:p.y,kind:'start'});
+  for(let i=0;i<=S.n;i++){
+    let best={t:Infinity};
+    const take=(h,kind,idx)=>{if(h&&h.t<best.t)best={...h,kind,idx}};
+    if(d.x>0)take({t:Math.max(0,(bx.r-p.x)/d.x),nx:-1,ny:0},'wall');
+    if(d.x<0)take({t:Math.max(0,(bx.l-p.x)/d.x),nx:1,ny:0},'wall');
+    if(d.y>0)take({t:Math.max(0,(bx.b-p.y)/d.y),nx:0,ny:-1},'wall');
+    if(d.y<0)take({t:Math.max(0,(bx.t-p.y)/d.y),nx:0,ny:1},'wall');
+    if(S.type==='reflect')S.enemies.forEach((e,j)=>take(rayCircle(p,d,e.x,e.y,e.r+r),'enemy',j));
+    if(!S.anti)S.blocks.forEach((b,j)=>{
+      const x0=b.x,y0=b.y,x1=b.x+b.w,y1=b.y+b.h;
+      take(rayBox(p,d,x0-r,y0-r,x1+r,y1+r),'block',j);
+      
+      
+    });
+    if(!isFinite(best.t))break;
+    const q={x:p.x+d.x*best.t,y:p.y+d.y*best.t};
+    if(S.type==='pierce')S.enemies.forEach((e,j)=>{ // 線分と敵円の最短距離で通過判定
+      const vx=q.x-p.x,vy=q.y-p.y,L=vx*vx+vy*vy||1,s=clamp(((e.x-p.x)*vx+(e.y-p.y)*vy)/L,0,1);
+      if(Math.hypot(p.x+vx*s-e.x,p.y+vy*s-e.y)<=e.r+r)out.crossE.add(j);
+    });
+    if(best.kind==='enemy'&&!out.hitE.has(best.idx))out.hitE.set(best.idx,i+1);
+    out.pts.push({x:q.x,y:q.y,kind:best.kind,last:i===S.n});
+    if(best.kind==='enemy'&&S.eN==='axis'){ // 敵の判定はギザギザ(階段状)なので、当たった面は縦か横のどちらか
+      let ax=Math.abs(best.nx)>=Math.abs(best.ny);
+      if(ax?d.x*best.nx>=0:d.y*best.ny>=0)ax=!ax;
+      if(ax){best.nx=Math.sign(best.nx);best.ny=0}else{best.ny=Math.sign(best.ny);best.nx=0}
+    }
+    const dn=d.x*best.nx+d.y*best.ny;
+    d={x:d.x-2*dn*best.nx,y:d.y-2*dn*best.ny};p=q;
+  }
+  return out;
+}
+
+/* ---------- 描画 ---------- */
+let V={x:0,y:0,w:1,h:1},cssW=1,cssH=1;
+function layout(){
+  const w=S.wall,m=(w.r-w.l)*.03;
+  V=S.mode==='wall'?{x:0,y:0,w:S.W,h:S.H}:{x:w.l-m,y:w.t-m,w:w.r-w.l+2*m,h:w.b-w.t+2*m};
+  const sw=stage.clientWidth-12,sh=stage.clientHeight-12;
+  if(sw<=0||sh<=0)return;
+  const k=Math.min(sw/V.w,sh/V.h),dpr=Math.min(window.devicePixelRatio||1,3);
+  cssW=V.w*k;cssH=V.h*k;
+  cv.style.width=cssW+'px';cv.style.height=cssH+'px';
+  cv.width=Math.round(cssW*dpr);cv.height=Math.round(cssH*dpr);
+  draw();
+}
+function demoBackdrop(c){
+  c.fillStyle='#1f2747';c.fillRect(0,0,S.W,S.H);
+  c.strokeStyle='rgba(255,255,255,.06)';c.lineWidth=2;c.beginPath();
+  for(let x=0;x<=S.W;x+=100){c.moveTo(x,0);c.lineTo(x,S.H)}
+  for(let y=0;y<=S.H;y+=100){c.moveTo(0,y);c.lineTo(S.W,y)}c.stroke();
+}
+function render(c,v,cw,pr){
+  c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,c.canvas.width,c.canvas.height);
+  const k=cw*pr/v.w,u=v.w/cw,w=S.wall;
+  c.setTransform(k,0,0,k,-v.x*k,-v.y*k);
+  if(S.img)c.drawImage(S.img,0,0);else demoBackdrop(c);
+  c.fillStyle='rgba(8,10,20,.55)';c.beginPath();c.rect(v.x-10,v.y-10,v.w+20,v.h+20);c.rect(w.l,w.t,w.r-w.l,w.b-w.t);c.fill('evenodd');
+  const wallMode=S.mode==='wall';
+  c.strokeStyle='#fff';c.globalAlpha=wallMode?1:.7;c.lineWidth=(wallMode?3:1.5)*u;const R=S.ball.r,il=w.l+R,it=w.t+R,ir=w.r-R,ib=w.b-R; // 白い枠=キャラの中心が折り返す線
+  c.strokeRect(il,it,ir-il,ib-it);c.globalAlpha=1;
+  if(wallMode){c.fillStyle='#fff';const g=22*u,t=5*u,mx=(w.l+w.r)/2,my=(w.t+w.b)/2;
+    c.fillRect(mx-g,it-t,2*g,2*t);c.fillRect(mx-g,ib-t,2*g,2*t);c.fillRect(il-t,my-g,2*t,2*g);c.fillRect(ir-t,my-g,2*t,2*g)}
+  const tr=trace();
+  // ブロック
+  S.blocks.forEach((b,j)=>{
+    c.globalAlpha=S.anti?.35:1;
+    c.fillStyle='rgba(92,200,255,.22)';c.fillRect(b.x,b.y,b.w,b.h);
+    c.strokeStyle=C.block;c.lineWidth=2*u;c.strokeRect(b.x,b.y,b.w,b.h);
+    if(S.mode==='block'&&j===S.selB){c.setLineDash([5*u,4*u]);c.strokeStyle='#fff';c.lineWidth=1.5*u;c.strokeRect(b.x-4*u,b.y-4*u,b.w+8*u,b.h+8*u);c.setLineDash([])}
+    c.globalAlpha=1;
+  });
+  // 敵の当たり判定
+  S.enemies.forEach((e,j)=>{
+    const hit=tr.hitE.has(j)||tr.crossE.has(j);
+    c.beginPath();c.arc(e.x,e.y,e.r,0,7);c.fillStyle=hit?'rgba(255,93,122,.3)':'rgba(255,93,122,.12)';c.fill();
+    c.strokeStyle=C.enemy;c.lineWidth=(hit?3:2)*u;c.stroke();
+    c.beginPath();c.moveTo(e.x-6*u,e.y);c.lineTo(e.x+6*u,e.y);c.moveTo(e.x,e.y-6*u);c.lineTo(e.x,e.y+6*u);c.lineWidth=1.5*u;c.stroke();
+    if(S.mode==='enemy'&&j===S.selE){c.setLineDash([5*u,4*u]);c.strokeStyle='#fff';c.lineWidth=1.5*u;c.beginPath();c.arc(e.x,e.y,e.r+4*u,0,7);c.stroke();c.setLineDash([])}
+  });
+  // 経路
+  const P=tr.pts;
+  if(P.length>1){
+    const line=()=>{c.beginPath();c.moveTo(P[0].x,P[0].y);for(let i=1;i<P.length;i++)c.lineTo(P[i].x,P[i].y)};
+    c.lineJoin='round';c.lineCap='round';
+    line();c.strokeStyle='rgba(255,178,36,.13)';c.lineWidth=S.ball.r*2;c.stroke();
+    line();c.strokeStyle='rgba(0,0,0,.75)';c.lineWidth=5.5*u;c.stroke();
+    line();c.strokeStyle='#fff';c.lineWidth=2.5*u;c.stroke();
+    for(let i=1;i<P.length;i++){ // 進行方向の矢じり
+      const a=P[i-1],b=P[i],L=Math.hypot(b.x-a.x,b.y-a.y);if(L<30*u)continue;
+      const dx=(b.x-a.x)/L,dy=(b.y-a.y)/L,mx=(a.x+b.x)/2,my=(a.y+b.y)/2,s=7*u;
+      c.beginPath();c.moveTo(mx+dx*s,my+dy*s);c.lineTo(mx-dx*s-dy*s,my-dy*s+dx*s);c.lineTo(mx-dx*s+dy*s,my-dy*s-dx*s);c.closePath();
+      c.fillStyle='#fff';c.strokeStyle='rgba(0,0,0,.75)';c.lineWidth=1.5*u;c.stroke();c.fill();
+    }
+    c.textAlign='center';c.textBaseline='middle';
+    for(let i=1;i<P.length;i++){
+      const q=P[i];
+      c.beginPath();c.arc(q.x,q.y,S.ball.r,0,7);
+      if(q.last){c.fillStyle='rgba(255,178,36,.35)';c.fill();c.strokeStyle=C.ball;c.lineWidth=2.5*u;c.stroke()}
+      else{c.strokeStyle='rgba(255,255,255,.55)';c.lineWidth=1*u;c.stroke()}
+      const col=q.kind==='enemy'?C.enemy:q.kind==='block'?C.block:'#fff';
+      c.beginPath();c.arc(q.x,q.y,9*u,0,7);c.fillStyle=q.last?C.ball:col;c.fill();c.strokeStyle='#000';c.lineWidth=1.2*u;c.stroke();
+      c.fillStyle='#000';c.font=`700 ${11*u}px sans-serif`;c.fillText(q.last?'着':String(i),q.x,q.y+.5*u);
+    }
+  }
+  // 自キャラ
+  const b=S.ball;c.beginPath();c.arc(b.x,b.y,b.r,0,7);c.strokeStyle='#000';c.lineWidth=4.5*u;c.stroke();c.strokeStyle=C.ball;c.lineWidth=2.5*u;c.stroke();
+  c.beginPath();c.arc(b.x,b.y,2.5*u,0,7);c.fillStyle=C.ball;c.fill();
+  if(!S.img&&!c.canvas.id.startsWith('l')){c.fillStyle='rgba(255,255,255,.5)';c.font=`500 ${13*u}px sans-serif`;c.textAlign='center';
+    c.fillText('スクショを選ぶと、この画面が置き換わります',(w.l+w.r)/2,w.t+16*u)}
+}
+let focus=null;
+function draw(){
+  const dpr=cv.width/cssW;render(ctx,V,cssW,dpr);
+  if(focus){const side=130*(V.w/cssW)/2.6;render(lctx,{x:focus.x-side/2,y:focus.y-side/2,w:side,h:side},130,2)}
+  sync();
+}
+
+/* ---------- パネル表示の同期 ---------- */
+function sync(){
+  const px=v=>Math.round(v)+'px';
+  $('nOut').value=S.n;
+  $('tReflect').setAttribute('aria-pressed',S.type==='reflect');$('tPierce').setAttribute('aria-pressed',S.type==='pierce');
+  const deg=((Math.atan2(Math.cos(S.theta),-Math.sin(S.theta))*180/Math.PI)%360+360)%360;
+  $('aOut').value=deg.toFixed(1)+'°';
+  const e=S.enemies[S.selE];
+  $('eR').disabled=!e;$('eDel').disabled=!e;$('eR').value=e?e.r:S.lastER;$('eROut').value=e?px(e.r):'—';
+  const b=S.blocks[S.selB];
+  $('kW').disabled=$('kH').disabled=$('kDel').disabled=!b;
+  if(b){$('kW').value=b.w;$('kH').value=b.h}
+  $('kWOut').value=b?px(b.w):'—';$('kHOut').value=b?px(b.h):'—';
+  $('anti').checked=S.anti;
+  $('eAxis').setAttribute('aria-pressed',S.eN==='axis');$('eCirc').setAttribute('aria-pressed',S.eN==='circle');
+}
+
+/* ---------- タッチ操作 ---------- */
+function toImg(ev){const r=cv.getBoundingClientRect(),u=V.w/cssW;return {x:V.x+(ev.clientX-r.left)*u,y:V.y+(ev.clientY-r.top)*u}}
+function hitEnemy(p){let best=-1;const s=8*V.w/cssW;S.enemies.forEach((e,j)=>{if(Math.hypot(p.x-e.x,p.y-e.y)<=e.r+s&&(best<0||e.r<S.enemies[best].r))best=j});return best}
+function hitBlock(p){for(let j=S.blocks.length-1;j>=0;j--){const b=S.blocks[j];if(p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h)return j}return -1}
+function aimAt(p){const dx=p.x-S.ball.x,dy=p.y-S.ball.y;if(Math.hypot(dx,dy)>S.ball.r*.3)S.theta=Math.atan2(dy,dx)}
+function keepBall(){const w=S.wall,b=S.ball;b.x=clamp(b.x,w.l+b.r,Math.max(w.l+b.r,w.r-b.r));b.y=clamp(b.y,w.t+b.r,Math.max(w.t+b.r,w.b-b.r))}
+let st=null;
+cv.addEventListener('pointerdown',ev=>{
+  ev.preventDefault();try{cv.setPointerCapture(ev.pointerId)}catch(e){}
+  const p=toImg(ev);st={cx:ev.clientX,cy:ev.clientY,p,moved:false,o:null,idx:-1,hit:-1};
+  if(S.mode==='aim'){aimAt(p)}
+  else if(S.mode==='ball'){st.o={...S.ball}}
+  else if(S.mode==='enemy'){st.hit=hitEnemy(p);if(st.hit>=0)S.selE=st.hit;st.idx=S.selE;if(S.enemies[st.idx])st.o={...S.enemies[st.idx]}}
+  else if(S.mode==='block'){st.hit=hitBlock(p);if(st.hit>=0)S.selB=st.hit;st.idx=S.selB;if(S.blocks[st.idx])st.o={...S.blocks[st.idx]}}
+  else if(S.mode==='wall'){const w=S.wall,ds={l:Math.abs(p.x-w.l),r:Math.abs(p.x-w.r),t:Math.abs(p.y-w.t),b:Math.abs(p.y-w.b)};
+    st.edge=Object.keys(ds).sort((a,b)=>ds[a]-ds[b])[0];st.o={...w}}
+  draw();
+});
+cv.addEventListener('pointermove',ev=>{
+  if(!st)return;
+  const u=V.w/cssW,dx=(ev.clientX-st.cx)*u,dy=(ev.clientY-st.cy)*u,p=toImg(ev);
+  if(Math.hypot(ev.clientX-st.cx,ev.clientY-st.cy)>5)st.moved=true;
+  if(S.mode==='aim'){aimAt(p)}
+  else if(!st.moved){return}
+  else if(S.mode==='ball'){S.ball.x=st.o.x+dx;S.ball.y=st.o.y+dy;keepBall();focus={x:S.ball.x,y:S.ball.y}}
+  else if(S.mode==='enemy'&&st.o){const e=S.enemies[st.idx];e.x=st.o.x+dx;e.y=st.o.y+dy;focus={x:e.x,y:e.y}}
+  else if(S.mode==='block'&&st.o){const b=S.blocks[st.idx];b.x=st.o.x+dx;b.y=st.o.y+dy;focus={x:b.x,y:b.y}}
+  else if(S.mode==='wall'){const w=S.wall,g=S.W*.1,e=st.edge;
+    if(e==='l')w.l=clamp(st.o.l+dx,0,w.r-g);if(e==='r')w.r=clamp(st.o.r+dx,w.l+g,S.W);
+    if(e==='t')w.t=clamp(st.o.t+dy,0,w.b-g);if(e==='b')w.b=clamp(st.o.b+dy,w.t+g,S.H);
+    const io=S.ball.r*((e==='l'||e==='t')?1:-1);focus=(e==='l'||e==='r')?{x:w[e]+io,y:p.y}:{x:p.x,y:w[e]+io}}
+  if(focus){lp.style.display='block';const r=stage.getBoundingClientRect();
+    lp.classList.toggle('right',ev.clientX-r.left<170&&ev.clientY-r.top<170)}
+  draw();
+});
+function endDrag(){
+  if(!st)return;
+  if(!st.moved){
+    if(S.mode==='enemy'&&st.hit<0){S.enemies.push({x:st.p.x,y:st.p.y,r:S.lastER});S.selE=S.enemies.length-1}
+    if(S.mode==='block'&&st.hit<0){const s=S.W/8;S.blocks.push({x:st.p.x-s/2,y:st.p.y-s/2,w:s,h:s});S.selB=S.blocks.length-1}
+  }
+  if(S.mode==='wall'||S.mode==='ball'){keepBall();save()}
+  st=null;focus=null;lp.style.display='none';draw();
+}
+cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+
+/* ---------- ボタン類 ---------- */
+document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{
+  S.mode=b.dataset.m;
+  document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  document.querySelectorAll('.pane').forEach(x=>x.classList.toggle('on',x.id==='p-'+S.mode));
+  layout();
+}));
+$('tReflect').onclick=()=>{S.type='reflect';save();draw()};
+$('tPierce').onclick=()=>{S.type='pierce';save();draw()};
+$('nDec').onclick=()=>{S.n=clamp(S.n-1,0,20);save();draw()};
+$('nInc').onclick=()=>{S.n=clamp(S.n+1,0,20);save();draw()};
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{S.theta+=parseFloat(b.dataset.a)*Math.PI/180;draw()});
+document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{
+  const [dx,dy]=b.dataset.d.split(',').map(Number),s=S.W/800;
+  const o=S.mode==='ball'?S.ball:S.mode==='enemy'?S.enemies[S.selE]:S.blocks[S.selB];
+  if(!o)return;o.x+=dx*s;o.y+=dy*s;if(S.mode==='ball')keepBall();draw();
+});
+$('eR').oninput=ev=>{const e=S.enemies[S.selE];if(e){e.r=S.lastER=+ev.target.value;draw()}};
+$('eDel').onclick=()=>{if(S.selE>=0){S.enemies.splice(S.selE,1);S.selE=S.enemies.length-1;draw()}};
+$('eClr').onclick=()=>{S.enemies=[];S.selE=-1;draw()};
+$('kW').oninput=ev=>{const b=S.blocks[S.selB];if(b){b.w=+ev.target.value;draw()}};
+$('kH').oninput=ev=>{const b=S.blocks[S.selB];if(b){b.h=+ev.target.value;draw()}};
+$('kDel').onclick=()=>{if(S.selB>=0){S.blocks.splice(S.selB,1);S.selB=S.blocks.length-1;draw()}};
+$('anti').onchange=ev=>{S.anti=ev.target.checked;save();draw()};
+$('eAxis').onclick=()=>{S.eN='axis';save();draw()};
+$('eCirc').onclick=()=>{S.eN='circle';save();draw()};
+$('wReset').onclick=()=>{setWall(DEF_WF);keepBall();save();layout()};
+$('file').addEventListener('change',ev=>{
+  const f=ev.target.files&&ev.target.files[0];if(!f)return;
+  const img=new Image();img.onload=()=>init(img.naturalWidth,img.naturalHeight,img);
+  img.src=URL.createObjectURL(f);
+});
+if(window.ResizeObserver)new ResizeObserver(layout).observe(stage);else window.addEventListener('resize',layout);
+init(900,1600,null);
+</script>
+</body>
+</html>
