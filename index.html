@@ -36,6 +36,7 @@ header{flex-wrap:wrap}
 header h1{font-size:16px;font-weight:700;margin:0;flex:1;letter-spacing:.04em}
 #pSeg button{padding:6px 9px;min-height:34px;font-size:12px}
 #pSeg button:disabled{opacity:.35}
+#pSeg button.miss{color:var(--muted);text-decoration:underline dotted}
 .pick{background:var(--ball);color:#1a1300;border:0;border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer}
 .pick input{position:absolute;opacity:0;width:1px;height:1px}
 .pick:focus-within{outline:2px solid #fff;outline-offset:2px}
@@ -290,7 +291,7 @@ function detectPlayers(img,W,H,wall){
     const n=390,sc=W/n,h=Math.round(H/sc),c=document.createElement('canvas');c.width=n;c.height=h;
     const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,0,0,n,h);
     const d=x.getImageData(0,0,n,h).data,m=new Uint8Array(n*h),n1=n+1,I=new Uint32Array(n1*(h+1));
-    const y0=Math.max(0,Math.floor(wall.t/sc)-4),y1=Math.min(h,Math.ceil(wall.b/sc));
+    const y0=Math.max(0,Math.floor((wall.t-.11*W)/sc)),y1=Math.min(h,Math.ceil(wall.b/sc));
     for(let yy=0;yy<h;yy++){let row=0;for(let xx=0;xx<n;xx++){
       const i=(yy*n+xx)*4,r=d[i],g=d[i+1],b=d[i+2];
       if(yy>=y0&&yy<y1&&r>=140&&g<=85&&b<=105&&r-g>=80){m[yy*n+xx]=1;row++}
@@ -310,7 +311,20 @@ function detectPlayers(img,W,H,wall){
   }catch(e){}
   return res;
 }
-function pickPlayer(i){const q=S.players[i];if(!q)return;S.pIdx=i;S.ball.x=q.x;S.ball.y=q.y;keepBall()}
+function pickPlayer(i,manual){
+  let q=S.players[i];
+  if(!q){ // 文字がHPバーなどに隠れて見つからなかったキャラ。画面上部に仮置きして、手で合わせてもらう
+    if(!manual||!S.img)return;
+    const w=S.wall;q=S.players[i]={x:(w.l+w.r)/2,y:w.t+S.ball.r};
+    S.pIdx=i;S.ball.x=q.x;S.ball.y=q.y;keepBall();
+    const chip=$('sample');clearTimeout(chipT);chip.style.display='';
+    chip.textContent=['1st','2nd','3rd','4th'][i]+'は自動で見つかりませんでした。円をキャラに合わせてください';
+    chipT=setTimeout(()=>{chip.style.display='none'},6000);
+    if(S.mode!=='ball')document.querySelector('nav button[data-m="ball"]').click();
+    return;
+  }
+  S.pIdx=i;S.ball.x=q.x;S.ball.y=q.y;keepBall();
+}
 function setWall(wf){S.wall={l:wf.l*S.W,t:wf.t*S.H,r:wf.r*S.W,b:wf.b*S.H}}
 function init(W,H,img){
   S.img=img;S.W=W;S.H=H;setWall(pref.wf);
@@ -540,7 +554,7 @@ function sync(){
   $('aHint').textContent=!land?'タップ(またはなぞる)した場所へ向けて撃ちます。1回目に当てたい壁や敵をタップすれば、その先の反射は自動で決まります。'
     :!S.target?'着地点にしたい場所をタップすると、指定した回数だけ反射してそこへ届く撃ち方を探します。'
     :S.routes.length?'ルート '+(S.routeIdx+1)+' / '+S.routes.length+'(短い順)。別のルートで切り替えられます。':S.n+'回反射で届くルートがありません。反射回数を変えてみてください。';
-  document.querySelectorAll('#pSeg button').forEach((b,i)=>{b.disabled=!S.players[i];b.setAttribute('aria-pressed',i===S.pIdx)});
+  document.querySelectorAll('#pSeg button').forEach((b,i)=>{b.disabled=!S.img;b.classList.toggle('miss',!S.players[i]);b.setAttribute('aria-pressed',i===S.pIdx)});
   const e=S.enemies[S.selE];
   $('eR').disabled=!e;$('eDel').disabled=!e;$('eR').value=e?e.r:S.lastER;$('eROut').value=e?px(e.r):'—';
   const b=S.blocks[S.selB];
@@ -627,7 +641,7 @@ $('tReflect').onclick=()=>{S.type='reflect';save();draw()};
 $('tPierce').onclick=()=>{S.type='pierce';save();draw()};
 $('amFirst').onclick=()=>{S.am='first';S.target=null;save();draw()};
 $('amLand').onclick=()=>{S.am='land';save();draw()};
-document.querySelectorAll('#pSeg button').forEach((b,i)=>b.onclick=()=>{pickPlayer(i);draw()});
+document.querySelectorAll('#pSeg button').forEach((b,i)=>b.onclick=()=>{pickPlayer(i,true);draw()});
 $('rNext').onclick=()=>{if(S.routes.length){S.routeIdx=(S.routeIdx+1)%S.routes.length;draw()}};
 $('nDec').onclick=()=>{S.n=clamp(S.n-1,0,20);save();draw()};
 $('nInc').onclick=()=>{S.n=clamp(S.n+1,0,20);save();draw()};
