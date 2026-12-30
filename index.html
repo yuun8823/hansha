@@ -36,7 +36,7 @@ header{flex-wrap:wrap}
 header h1{font-size:16px;font-weight:700;margin:0;flex:1;letter-spacing:.04em}
 #pSeg button{padding:6px 9px;min-height:34px;font-size:12px}
 #pSeg button:disabled{opacity:.35}
-#fanBtn[aria-pressed=true]{background:var(--ball);color:#1a1300;font-weight:700}
+#zoomBtn[aria-pressed=true],#fanBtn[aria-pressed=true]{background:var(--ball);color:#1a1300;font-weight:700}
 #tolOut{font-size:12px;color:var(--muted);text-align:right}
 #pSeg button.turn{box-shadow:inset 0 -3px 0 var(--enemy)}
 #pSeg button.miss{color:var(--muted);text-decoration:underline dotted}
@@ -100,7 +100,7 @@ label.chk input{width:18px;height:18px;accent-color:var(--ball)}
       <span class="grow"></span><output id="aOut">0.0°</output>
     </div>
     <div class="row"><span class="k">タップ先</span><div class="seg" role="group" aria-label="タップした場所の意味"><button id="amFirst" aria-pressed="true">1反射目</button><button id="amLand" aria-pressed="false">着地点</button></div><span class="grow"></span><button id="rNext">別のルート</button></div>
-    <div class="row"><button id="fanBtn" aria-pressed="false">ブレ±1°を表示</button><output id="tolOut" class="grow"></output></div>
+    <div class="row"><button id="zoomBtn" aria-pressed="false">拡大して目印を見る</button><button id="fanBtn" aria-pressed="false">ブレ±1°</button><output id="tolOut" class="grow"></output></div>
     <p class="hint" id="aHint"></p>
   </div>
 
@@ -153,7 +153,7 @@ const DEF_WF={l:0,t:.174,r:1,b:.694}; // 1170x2532の画面録画から測った
 const VIS_R=.075; // キャラの見た目の半径(画面幅に対する割合)。位置合わせ用の表示にだけ使う
 const BALL_R=.0467; // 自キャラの半径(画面幅に対する割合)。動画の壁反射から実測した固定値
 const S={img:null,W:900,H:1600,wall:{l:0,t:0,r:0,b:0},ball:{x:0,y:0,r:0},theta:-Math.PI/3,type:'reflect',n:4,anti:false,
-  enemies:[],blocks:[],mode:'aim',selE:-1,selB:-1,lastER:0,lastBW:1,lastBH:1,target:null,routes:[],routeIdx:0,fan:false,tol:[0,0],pinch:false,turn:-1,eN:'axis',am:'first',players:[null,null,null,null],pIdx:-1};
+  enemies:[],blocks:[],mode:'aim',selE:-1,selB:-1,lastER:0,lastBW:1,lastBH:1,target:null,routes:[],routeIdx:0,fan:false,zoom:false,tol:[0,0],pinch:false,turn:-1,eN:'axis',am:'first',players:[null,null,null,null],pIdx:-1};
 let pref={wf:{...DEF_WF},br:.0467,n:4,type:'reflect',anti:false,eN:'axis',am:'first'};
 try{Object.assign(pref,JSON.parse(localStorage.getItem('hansha-pref3')||'{}'))}catch(e){}
 function save(){
@@ -484,7 +484,8 @@ function solveTarget(){
     const r=missAt((lo+hi)/2);
     if(r.d<=tol&&!out.some(o=>Math.abs(o.theta-r.theta)<1e-3))out.push(r);
   }
-  return out.sort((a,b)=>a.len-b.len);
+  out.forEach(r=>{const t=tolAt(r.theta);r.w=t[0]+t[1]}); // ブレに強い(同じ当たり方になる幅が広い)順に並べる
+  return out.sort((a,b)=>b.w-a.w||a.len-b.len);
 }
 
 /* ---------- 描画 ---------- */
@@ -492,6 +493,10 @@ let V={x:0,y:0,w:1,h:1},cssW=1,cssH=1;
 function layout(){
   const w=S.wall,m=(w.r-w.l)*.03;
   V=S.mode==='wall'?{x:0,y:0,w:S.W,h:S.H}:{x:w.l-m,y:w.t-m,w:w.r-w.l+2*m,h:w.b-w.t+2*m};
+  if(S.zoom&&S.mode==='aim'){ // 拡大: 自キャラから撃つ向きへ少し進んだあたりを中心に2.4倍で見る(矢印が届く範囲の目印を確かめる用)
+    const z=2.4,vw=V.w/z,vh=V.h/z,cx=S.ball.x+Math.cos(S.theta)*.2*S.W,cy=S.ball.y+Math.sin(S.theta)*.2*S.W;
+    V={x:clamp(cx-vw/2,V.x,V.x+V.w-vw),y:clamp(cy-vh/2,V.y,V.y+V.h-vh),w:vw,h:vh};
+  }
   const sw=stage.clientWidth-12,sh=stage.clientHeight-12;
   if(sw<=0||sh<=0)return;
   const k=Math.min(sw/V.w,sh/V.h),dpr=Math.min(window.devicePixelRatio||1,3);
@@ -548,13 +553,26 @@ function render(c,v,cw,pr){
       const ln=()=>{c.beginPath();c.moveTo(G[0].x,G[0].y);for(let i=1;i<G.length;i++)c.lineTo(G[i].x,G[i].y)};
       ln();c.strokeStyle='rgba(0,0,0,.6)';c.lineWidth=3.5*u;c.stroke();ln();c.strokeStyle=sgn<0?'#59d0ff':'#ff8ad1';c.lineWidth=1.6*u;c.stroke()}
   }
-  const P=tr.pts;
+  const P=tr.pts,zf=(S.zoom&&S.mode==='aim')?.5:1;
   if(P.length>1){
+    { // 狙いの目安: 矢印の先端をこの扇の中に入れれば同じ当たり方になる。点線は反対側(引っ張る側)への延長線
+      const a0=Math.min(S.tol[0],5)*Math.PI/180,a1=Math.min(S.tol[1],5)*Math.PI/180,wd=S.tol[0]+S.tol[1];
+      const L=Math.hypot(P[1].x-P[0].x,P[1].y-P[0].y),col=wd>=2?'90,235,150':wd>=1?'255,214,64':'255,93,122';
+      if(L>1){
+        c.beginPath();c.moveTo(P[0].x,P[0].y);c.arc(P[0].x,P[0].y,L,S.theta-a0,S.theta+a1);c.closePath();
+        c.fillStyle='rgba('+col+',.4)';c.fill();c.strokeStyle='rgba(0,0,0,.55)';c.lineWidth=3*u;c.lineJoin='round';c.stroke();c.strokeStyle='rgba('+col+',1)';c.lineWidth=1.5*u;c.lineJoin='round';c.stroke();
+        const w=S.wall,r=S.ball.r,dx=-Math.cos(S.theta),dy=-Math.sin(S.theta);let t=Infinity;
+        if(dx>0)t=Math.min(t,(w.r-r-P[0].x)/dx);if(dx<0)t=Math.min(t,(w.l+r-P[0].x)/dx);
+        if(dy>0)t=Math.min(t,(w.b-r-P[0].y)/dy);if(dy<0)t=Math.min(t,(w.t+r-P[0].y)/dy);
+        if(isFinite(t)&&t>0){const bk=()=>{c.beginPath();c.moveTo(P[0].x,P[0].y);c.lineTo(P[0].x+dx*t,P[0].y+dy*t)};
+          c.setLineDash([6*u,5*u]);bk();c.strokeStyle='rgba(0,0,0,.7)';c.lineWidth=3*u*zf;c.stroke();bk();c.strokeStyle='rgba(255,255,255,.9)';c.lineWidth=1.3*u*zf;c.stroke();c.setLineDash([])}
+      }
+    }
     const line=()=>{c.beginPath();c.moveTo(P[0].x,P[0].y);for(let i=1;i<P.length;i++)c.lineTo(P[i].x,P[i].y)};
     c.lineJoin='round';c.lineCap='round';
     line();c.strokeStyle='rgba(255,178,36,.13)';c.lineWidth=S.ball.r*2;c.stroke();
-    line();c.strokeStyle='rgba(0,0,0,.75)';c.lineWidth=5.5*u;c.stroke();
-    line();c.strokeStyle='#fff';c.lineWidth=2.5*u;c.stroke();
+    line();c.strokeStyle='rgba(0,0,0,.75)';c.lineWidth=5.5*u*zf;c.stroke();
+    line();c.strokeStyle='#fff';c.lineWidth=2.5*u*zf;c.stroke();
     for(let i=1;i<P.length;i++){ // 進行方向の矢じり
       const a=P[i-1],b=P[i],L=Math.hypot(b.x-a.x,b.y-a.y);if(L<30*u)continue;
       const dx=(b.x-a.x)/L,dy=(b.y-a.y)/L,mx=(a.x+b.x)/2,my=(a.y+b.y)/2,s=7*u;
@@ -591,11 +609,13 @@ let focus=null;
 /* 撃つ向きが少しずれても同じ当たり方(同じ順で同じ壁・敵・ブロックに当たる)になる角度の幅を求める。
    実際のショットは数度ずれることがあるので、幅が広いルートほど再現しやすい。 */
 function hitSig(theta){return trace(theta,S.n).pts.slice(1).map(q=>q.kind+(q.idx==null?'':q.idx)).join(',')}
-function tolerance(){
-  const base=hitSig(S.theta),stp=.1*Math.PI/180;
-  const side=sgn=>{let k=0;while(k<50&&hitSig(S.theta+sgn*(k+1)*stp)===base)k++;return k/10};
+function tolAt(theta){
+  const base=hitSig(theta),stp=.1*Math.PI/180;
+  const side=sgn=>{let k=0;while(k<50&&hitSig(theta+sgn*(k+1)*stp)===base)k++;return k/10};
   return [side(-1),side(1)];
 }
+function tolerance(){return tolAt(S.theta)}
+function redraw(){if(S.zoom&&S.mode==='aim')layout();else draw()}
 function draw(){
   if(S.target){S.routes=solveTarget();if(S.routes.length){S.routeIdx%=S.routes.length;S.theta=S.routes[S.routeIdx].theta}}else S.routes=[];
   S.tol=tolerance();
@@ -616,11 +636,11 @@ function sync(){
   const land=S.am==='land';
   $('amFirst').setAttribute('aria-pressed',!land);$('amLand').setAttribute('aria-pressed',land);
   $('rNext').style.display=land?'':'none';$('rNext').disabled=S.routes.length<2;
-  $('fanBtn').setAttribute('aria-pressed',S.fan);
-  $('tolOut').value=(S.pinch?'あいだに挟まるルート。':'')+'同じ当たり方になる幅 −'+(S.tol[0]>=5?'5以上':S.tol[0].toFixed(1))+'°〜＋'+(S.tol[1]>=5?'5以上':S.tol[1].toFixed(1))+'°';
-  $('aHint').textContent=!land?'タップ(またはなぞる)した場所へ向けて撃ちます。1回目に当てたい壁や敵をタップすれば、その先の反射は自動で決まります。'
+  $('fanBtn').setAttribute('aria-pressed',S.fan);$('zoomBtn').setAttribute('aria-pressed',S.zoom);
+  $('tolOut').value=(S.pinch?'あいだに挟まるルート。':'')+'扇の幅 −'+(S.tol[0]>=5?'5以上':S.tol[0].toFixed(1))+'°〜＋'+(S.tol[1]>=5?'5以上':S.tol[1].toFixed(1))+'°';
+  $('aHint').textContent=!land?'タップした場所へ向けて撃ちます。色付きの扇は「矢印の先端がこの中にあれば同じ当たり方になる」範囲で、緑は広め、黄は狭め、赤はごく狭いルートです。点線は反対側の延長線。拡大すると、線が通る床の模様を目印にできます。'
     :!S.target?'着地点にしたい場所をタップすると、指定した回数だけ反射してそこへ届く撃ち方を探します。'
-    :S.routes.length?'ルート '+(S.routeIdx+1)+' / '+S.routes.length+'(短い順)。別のルートで切り替えられます。':S.n+'回反射で届くルートがありません。反射回数を変えてみてください。';
+    :S.routes.length?'ルート '+(S.routeIdx+1)+' / '+S.routes.length+'(ブレに強い順)。別のルートで切り替えられます。':S.n+'回反射で届くルートがありません。反射回数を変えてみてください。';
   document.querySelectorAll('#pSeg button').forEach((b,i)=>{b.disabled=!S.img;b.classList.toggle('miss',!S.players[i]);b.classList.toggle('turn',i===S.turn);b.setAttribute('aria-pressed',i===S.pIdx)});
   const e=S.enemies[S.selE];
   $('eR').disabled=!e;$('eDel').disabled=!e;$('eR').value=e?e.r:S.lastER;$('eROut').value=e?px(e.r):'—';
@@ -693,7 +713,7 @@ function endDrag(){
   else if(S.mode==='block'&&st.o&&S.blocks[st.idx])snapBlock(S.blocks[st.idx]);
   if(S.mode==='ball'&&S.pIdx>=0)S.players[S.pIdx]={x:S.ball.x,y:S.ball.y};
   if(S.mode==='wall'||S.mode==='ball'){keepBall();save()}
-  st=null;focus=null;lp.style.display='none';draw();
+  st=null;focus=null;lp.style.display='none';redraw();
 }
 cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
 
@@ -707,13 +727,14 @@ document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()
 $('tReflect').onclick=()=>{S.type='reflect';save();draw()};
 $('tPierce').onclick=()=>{S.type='pierce';save();draw()};
 $('fanBtn').onclick=()=>{S.fan=!S.fan;draw()};
+$('zoomBtn').onclick=()=>{S.zoom=!S.zoom;layout()};
 $('amFirst').onclick=()=>{S.am='first';S.target=null;save();draw()};
 $('amLand').onclick=()=>{S.am='land';save();draw()};
-document.querySelectorAll('#pSeg button').forEach((b,i)=>b.onclick=()=>{pickPlayer(i,true);draw()});
+document.querySelectorAll('#pSeg button').forEach((b,i)=>b.onclick=()=>{pickPlayer(i,true);redraw()});
 $('rNext').onclick=()=>{if(S.routes.length){S.routeIdx=(S.routeIdx+1)%S.routes.length;draw()}};
 $('nDec').onclick=()=>{S.n=clamp(S.n-1,0,20);save();draw()};
 $('nInc').onclick=()=>{S.n=clamp(S.n+1,0,20);save();draw()};
-document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{S.target=null;S.theta+=parseFloat(b.dataset.a)*Math.PI/180;draw()});
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{S.target=null;S.theta+=parseFloat(b.dataset.a)*Math.PI/180;redraw()});
 document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{
   const [dx,dy]=b.dataset.d.split(',').map(Number),s=S.W/800;
   const o=S.mode==='ball'?S.ball:S.mode==='enemy'?S.enemies[S.selE]:S.blocks[S.selB];
