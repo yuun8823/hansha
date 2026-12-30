@@ -36,6 +36,9 @@ header{flex-wrap:wrap}
 header h1{font-size:16px;font-weight:700;margin:0;flex:1;letter-spacing:.04em}
 #pSeg button{padding:6px 9px;min-height:34px;font-size:12px}
 #pSeg button:disabled{opacity:.35}
+#fanBtn[aria-pressed=true]{background:var(--ball);color:#1a1300;font-weight:700}
+#tolOut{font-size:12px;color:var(--muted);text-align:right}
+#pSeg button.turn{box-shadow:inset 0 -3px 0 var(--enemy)}
 #pSeg button.miss{color:var(--muted);text-decoration:underline dotted}
 .pick{background:var(--ball);color:#1a1300;border:0;border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer}
 .pick input{position:absolute;opacity:0;width:1px;height:1px}
@@ -97,6 +100,7 @@ label.chk input{width:18px;height:18px;accent-color:var(--ball)}
       <span class="grow"></span><output id="aOut">0.0°</output>
     </div>
     <div class="row"><span class="k">タップ先</span><div class="seg" role="group" aria-label="タップした場所の意味"><button id="amFirst" aria-pressed="true">1反射目</button><button id="amLand" aria-pressed="false">着地点</button></div><span class="grow"></span><button id="rNext">別のルート</button></div>
+    <div class="row"><button id="fanBtn" aria-pressed="false">ブレ±1°を表示</button><output id="tolOut" class="grow"></output></div>
     <p class="hint" id="aHint"></p>
   </div>
 
@@ -149,7 +153,7 @@ const DEF_WF={l:0,t:.174,r:1,b:.694}; // 1170x2532の画面録画から測った
 const VIS_R=.075; // キャラの見た目の半径(画面幅に対する割合)。位置合わせ用の表示にだけ使う
 const BALL_R=.0467; // 自キャラの半径(画面幅に対する割合)。動画の壁反射から実測した固定値
 const S={img:null,W:900,H:1600,wall:{l:0,t:0,r:0,b:0},ball:{x:0,y:0,r:0},theta:-Math.PI/3,type:'reflect',n:4,anti:false,
-  enemies:[],blocks:[],mode:'aim',selE:-1,selB:-1,lastER:0,lastBW:1,lastBH:1,target:null,routes:[],routeIdx:0,eN:'axis',am:'first',players:[null,null,null,null],pIdx:-1};
+  enemies:[],blocks:[],mode:'aim',selE:-1,selB:-1,lastER:0,lastBW:1,lastBH:1,target:null,routes:[],routeIdx:0,fan:false,tol:[0,0],pinch:false,turn:-1,eN:'axis',am:'first',players:[null,null,null,null],pIdx:-1};
 let pref={wf:{...DEF_WF},br:.0467,n:4,type:'reflect',anti:false,eN:'axis',am:'first'};
 try{Object.assign(pref,JSON.parse(localStorage.getItem('hansha-pref3')||'{}'))}catch(e){}
 function save(){
@@ -280,6 +284,31 @@ function detectEnemies(img,W,H,wall){
         const cx=(a[1]+a[2]+b[1]+b[2])/4*sc,cy=(a[0]+b[0])/2*sc;
         if(out.every(o=>Math.abs(cx-o.gx)>.03*W||Math.abs(cy-o.gy)>.02*W))out.push({gx:cx,gy:cy});
       }}
+    // 攻撃ターンの数字が重なって一部しか見えないゲージ: 短い白線の上下ペアを集め、見えている左端からゲージの中心を推定する
+    const Lmin=Math.round(.012*n),rowRuns=new Map();
+    for(let yy=y0;yy<y1;yy++){const lst=[];let xx=0;
+      while(xx<n){if(wh(xx,yy)){let x2=xx;while(x2<n&&wh(x2,yy))x2++;if(x2-xx>=Lmin&&x2-xx<=.085*n)lst.push([xx,x2]);xx=x2}else xx++}
+      if(lst.length)rowRuns.set(yy,lst)}
+    const dfrac=(xa,xb,ya,yb)=>{let t=0,k=0;for(let yy=Math.max(0,ya);yy<Math.min(h,yb);yy++)for(let xx=xa;xx<xb;xx++){t++;if(dk(xx,yy))k++}return t?k/t:0};
+    const segs=[];
+    for(const [ya,la] of rowRuns)for(let dy=Math.round(.009*n);dy<=Math.round(.018*n);dy++){
+      const lb=rowRuns.get(ya+dy);if(!lb)continue;
+      for(const a of la)for(const b of lb){
+        const xa=Math.max(a[0],b[0]),xb=Math.min(a[1],b[1]);
+        if(xb-xa<Lmin||xb-xa<.8*Math.min(a[1]-a[0],b[1]-b[0]))continue;
+        if(dfrac(xa+1,xb-1,ya+2,ya+dy-1)<.75)continue;
+        if(dfrac(xa+1,xb-1,ya-3,ya-1)<.5||dfrac(xa+1,xb-1,ya+dy+2,ya+dy+4)<.5)continue;
+        segs.push([ya,ya+dy,xa,xb]);
+      }}
+    segs.sort((p,q)=>(q[3]-q[2])-(p[3]-p[2]));const used=new Uint8Array(segs.length);
+    for(let i=0;i<segs.length;i++){
+      if(used[i])continue;used[i]=1;let ya=segs[i][0],yb=segs[i][1],xa=segs[i][2],xb=segs[i][3],ch=true;
+      while(ch){ch=false;for(let j=0;j<segs.length;j++){const t=segs[j];if(used[j])continue;
+        if(Math.abs(t[0]-ya)<=2&&Math.abs(t[1]-yb)<=2&&t[2]<=xb+.05*n&&t[3]>=xa-.05*n&&Math.max(xb,t[3])-Math.min(xa,t[2])<=.085*n){xa=Math.min(xa,t[2]);xb=Math.max(xb,t[3]);used[j]=1;ch=true}}}
+      const span=xb-xa;if(span<.022*n||span>=.055*n)continue;
+      const cx=xa*sc+.0375*W,cy=(ya+yb)/2*sc;
+      if(out.every(o=>Math.abs(cx-o.gx)>.06*W||Math.abs(cy-o.gy)>.03*W))out.push({gx:cx,gy:cy});
+    }
     return out.map(o=>({x:o.gx,y:o.gy-.085*W,r:.07*W}));
   }catch(e){return []}
 }
@@ -311,6 +340,23 @@ function detectPlayers(img,W,H,wall){
   }catch(e){}
   return res;
 }
+/* 画面下のキャラカード4枚のうち、手番のカードだけ上にせり上がって光る。カードの少し上の帯を4枚で比べ、ほかと大きく違う1枚を手番とする。 */
+function detectTurn(img,W,hp){
+  try{
+    const c=document.createElement('canvas');c.width=1170;c.height=30;
+    const x=c.getContext('2d');x.drawImage(img,0,hp+50*W/1170,W,30*W/1170,0,0,1170,30);
+    const d=x.getImageData(0,0,1170,30).data,F=[];
+    for(let k=0;k<4;k++){const x0=50+222*k,f=new Float64Array(90);
+      for(let yy=0;yy<30;yy++){let r=0,g=0,b=0;for(let xx=x0;xx<x0+160;xx++){const i=(yy*1170+xx)*4;r+=d[i];g+=d[i+1];b+=d[i+2]}
+        f[yy*3]=r/160;f[yy*3+1]=g/160;f[yy*3+2]=b/160}
+      F.push(f)}
+    let best=-1,bv=0;
+    for(let k=0;k<4;k++){let sum=0;
+      for(let j=0;j<90;j++){const v=[F[0][j],F[1][j],F[2][j],F[3][j]].sort((a,b)=>a-b);sum+=Math.abs(F[k][j]-(v[1]+v[2])/2)}
+      sum/=90;if(sum>=(k===0?47:40)&&sum>bv){bv=sum;best=k}}
+    return best;
+  }catch(e){return -1}
+}
 function pickPlayer(i,manual){
   let q=S.players[i];
   if(!q){ // 文字がHPバーなどに隠れて見つからなかったキャラ。画面上部に仮置きして、手で合わせてもらう
@@ -334,9 +380,10 @@ function init(W,H,img){
   const w=S.wall;
   S.ball={x:(w.l+w.r)/2,y:w.b-(w.b-w.t)*.18,r:BALL_R*W};
   S.enemies=[];S.blocks=[];S.selE=S.selB=-1;S.target=null;S.routes=[];S.routeIdx=0;S.lastER=W*.09;
-  S.players=[null,null,null,null];S.pIdx=-1;
+  S.players=[null,null,null,null];S.pIdx=-1;S.turn=-1;
   if(img){S.blocks=detectBlocks(img,W,H,S.wall);S.enemies=detectEnemies(img,W,H,S.wall);S.players=detectPlayers(img,W,H,S.wall);
-    const f=S.players.findIndex(q=>q);if(f>=0)pickPlayer(f)}
+    const f=S.players.findIndex(q=>q);if(f>=0)pickPlayer(f);
+    S.turn=auto?detectTurn(img,W,S.wall.b):-1;if(S.turn>=0&&S.players[S.turn])pickPlayer(S.turn)}
   if(!img){
     const fw=w.r-w.l,fh=w.b-w.t;
     S.enemies=[{x:w.l+fw*.3,y:w.t+fh*.22,r:W*.09},{x:w.l+fw*.72,y:w.t+fh*.3,r:W*.07},{x:w.l+fw*.5,y:w.t+fh*.52,r:W*.12}];
@@ -345,11 +392,12 @@ function init(W,H,img){
   const rng=(el,a,b)=>{el.min=a;el.max=b;el.step=W/2000};
   rng($('eR'),W*.01,W*.4);
   const chip=$('sample');chip.style.display='';clearTimeout(chipT);
-  chip.textContent=!img?'サンプル画面':auto?'枠を自動で合わせました'+(S.blocks.length?'。ブロック'+S.blocks.length+'個':'')+(S.enemies.length?'。敵'+S.enemies.length+'体を仮置き':''):'枠を自動で合わせられませんでした。壁タブで合わせてください';
+  chip.textContent=!img?'サンプル画面':auto?'枠を自動で合わせました'+(S.blocks.length?'。ブロック'+S.blocks.length+'個':'')+(S.enemies.length?'。敵'+S.enemies.length+'体を仮置き':'')+(S.turn>=0?'。手番は'+['1st','2nd','3rd','4th'][S.turn]:''):'枠を自動で合わせられませんでした。壁タブで合わせてください';
   if(img&&auto)chipT=setTimeout(()=>{chip.style.display='none'},3500);
   $('tabWall').hidden=!(img&&!auto); // 壁の位置は全ステージ共通。自動認識に失敗したときだけ手動調整を出す
   if($('tabWall').hidden&&S.mode==='wall')document.querySelector('nav button[data-m="aim"]').click();
   layout();
+  if(img&&S.turn>=0&&!S.players[S.turn]){pickPlayer(S.turn,true);draw()}
 }
 
 /* ---------- 経路計算 ----------
@@ -382,10 +430,10 @@ function trace(theta=S.theta,n=S.n){
   for(let i=0;i<=n;i++){
     let best={t:Infinity};
     const take=(h,kind,idx)=>{if(h&&h.t<best.t)best={...h,kind,idx}};
-    if(d.x>0)take({t:Math.max(0,(bx.r-p.x)/d.x),nx:-1,ny:0},'wall');
-    if(d.x<0)take({t:Math.max(0,(bx.l-p.x)/d.x),nx:1,ny:0},'wall');
-    if(d.y>0)take({t:Math.max(0,(bx.b-p.y)/d.y),nx:0,ny:-1},'wall');
-    if(d.y<0)take({t:Math.max(0,(bx.t-p.y)/d.y),nx:0,ny:1},'wall');
+    if(d.x>0)take({t:Math.max(0,(bx.r-p.x)/d.x),nx:-1,ny:0},'wall',0);
+    if(d.x<0)take({t:Math.max(0,(bx.l-p.x)/d.x),nx:1,ny:0},'wall',1);
+    if(d.y>0)take({t:Math.max(0,(bx.b-p.y)/d.y),nx:0,ny:-1},'wall',2);
+    if(d.y<0)take({t:Math.max(0,(bx.t-p.y)/d.y),nx:0,ny:1},'wall',3);
     if(S.type==='reflect')S.enemies.forEach((e,j)=>take(rayCircle(p,d,e.x,e.y,e.r+r),'enemy',j));
     if(!S.anti)S.blocks.forEach((b,j)=>{
       const x0=b.x,y0=b.y,x1=b.x+b.w,y1=b.y+b.h;
@@ -400,7 +448,7 @@ function trace(theta=S.theta,n=S.n){
       if(Math.hypot(p.x+vx*s-e.x,p.y+vy*s-e.y)<=e.r+r)out.crossE.add(j);
     });
     if(best.kind==='enemy'&&!out.hitE.has(best.idx))out.hitE.set(best.idx,i+1);
-    out.pts.push({x:q.x,y:q.y,kind:best.kind,last:i===n});
+    out.pts.push({x:q.x,y:q.y,kind:best.kind,idx:best.idx,last:i===n});
     if(best.kind==='enemy'&&S.eN==='axis'){ // 敵の判定はギザギザ(階段状)なので、当たった面は縦か横のどちらか
       let ax=Math.abs(best.nx)>=Math.abs(best.ny);
       if(ax?d.x*best.nx>=0:d.y*best.ny>=0)ax=!ax;
@@ -494,6 +542,12 @@ function render(c,v,cw,pr){
     if(S.mode==='enemy'&&j===S.selE){c.setLineDash([5*u,4*u]);c.strokeStyle='#fff';c.lineWidth=1.5*u;c.beginPath();c.arc(e.x,e.y,e.r+4*u,0,7);c.stroke();c.setLineDash([])}
   });
   // 経路
+  if(S.fan){ // 1°ずれたときの経路を細い線で重ねる
+    c.lineJoin='round';c.lineCap='round';
+    for(const sgn of [-1,1]){const G=trace(S.theta+sgn*Math.PI/180,S.n).pts;if(G.length<2)continue;
+      const ln=()=>{c.beginPath();c.moveTo(G[0].x,G[0].y);for(let i=1;i<G.length;i++)c.lineTo(G[i].x,G[i].y)};
+      ln();c.strokeStyle='rgba(0,0,0,.6)';c.lineWidth=3.5*u;c.stroke();ln();c.strokeStyle=sgn<0?'#59d0ff':'#ff8ad1';c.lineWidth=1.6*u;c.stroke()}
+  }
   const P=tr.pts;
   if(P.length>1){
     const line=()=>{c.beginPath();c.moveTo(P[0].x,P[0].y);for(let i=1;i<P.length;i++)c.lineTo(P[i].x,P[i].y)};
@@ -534,8 +588,19 @@ function render(c,v,cw,pr){
     c.fillText('スクショを選ぶと、この画面が置き換わります',(w.l+w.r)/2,w.t+16*u)}
 }
 let focus=null;
+/* 撃つ向きが少しずれても同じ当たり方(同じ順で同じ壁・敵・ブロックに当たる)になる角度の幅を求める。
+   実際のショットは数度ずれることがあるので、幅が広いルートほど再現しやすい。 */
+function hitSig(theta){return trace(theta,S.n).pts.slice(1).map(q=>q.kind+(q.idx==null?'':q.idx)).join(',')}
+function tolerance(){
+  const base=hitSig(S.theta),stp=.1*Math.PI/180;
+  const side=sgn=>{let k=0;while(k<50&&hitSig(S.theta+sgn*(k+1)*stp)===base)k++;return k/10};
+  return [side(-1),side(1)];
+}
 function draw(){
   if(S.target){S.routes=solveTarget();if(S.routes.length){S.routeIdx%=S.routes.length;S.theta=S.routes[S.routeIdx].theta}}else S.routes=[];
+  S.tol=tolerance();
+  {const P=trace().pts,m=P.length,r=S.ball.r*.6; // 最後の3点がほぼ同じ場所なら、敵やブロックのあいだに挟まっている
+   S.pinch=m>=4&&Math.hypot(P[m-1].x-P[m-2].x,P[m-1].y-P[m-2].y)<r&&Math.hypot(P[m-2].x-P[m-3].x,P[m-2].y-P[m-3].y)<r}
   const dpr=cv.width/cssW;render(ctx,V,cssW,dpr);
   if(focus){const side=130*(V.w/cssW)/2.6;render(lctx,{x:focus.x-side/2,y:focus.y-side/2,w:side,h:side},130,2)}
   sync();
@@ -551,10 +616,12 @@ function sync(){
   const land=S.am==='land';
   $('amFirst').setAttribute('aria-pressed',!land);$('amLand').setAttribute('aria-pressed',land);
   $('rNext').style.display=land?'':'none';$('rNext').disabled=S.routes.length<2;
+  $('fanBtn').setAttribute('aria-pressed',S.fan);
+  $('tolOut').value=(S.pinch?'あいだに挟まるルート。':'')+'同じ当たり方になる幅 −'+(S.tol[0]>=5?'5以上':S.tol[0].toFixed(1))+'°〜＋'+(S.tol[1]>=5?'5以上':S.tol[1].toFixed(1))+'°';
   $('aHint').textContent=!land?'タップ(またはなぞる)した場所へ向けて撃ちます。1回目に当てたい壁や敵をタップすれば、その先の反射は自動で決まります。'
     :!S.target?'着地点にしたい場所をタップすると、指定した回数だけ反射してそこへ届く撃ち方を探します。'
     :S.routes.length?'ルート '+(S.routeIdx+1)+' / '+S.routes.length+'(短い順)。別のルートで切り替えられます。':S.n+'回反射で届くルートがありません。反射回数を変えてみてください。';
-  document.querySelectorAll('#pSeg button').forEach((b,i)=>{b.disabled=!S.img;b.classList.toggle('miss',!S.players[i]);b.setAttribute('aria-pressed',i===S.pIdx)});
+  document.querySelectorAll('#pSeg button').forEach((b,i)=>{b.disabled=!S.img;b.classList.toggle('miss',!S.players[i]);b.classList.toggle('turn',i===S.turn);b.setAttribute('aria-pressed',i===S.pIdx)});
   const e=S.enemies[S.selE];
   $('eR').disabled=!e;$('eDel').disabled=!e;$('eR').value=e?e.r:S.lastER;$('eROut').value=e?px(e.r):'—';
   const b=S.blocks[S.selB];
@@ -639,6 +706,7 @@ document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()
 }));
 $('tReflect').onclick=()=>{S.type='reflect';save();draw()};
 $('tPierce').onclick=()=>{S.type='pierce';save();draw()};
+$('fanBtn').onclick=()=>{S.fan=!S.fan;draw()};
 $('amFirst').onclick=()=>{S.am='first';S.target=null;save();draw()};
 $('amLand').onclick=()=>{S.am='land';save();draw()};
 document.querySelectorAll('#pSeg button').forEach((b,i)=>b.onclick=()=>{pickPlayer(i,true);draw()});
