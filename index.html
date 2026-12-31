@@ -114,7 +114,7 @@ label.chk input{width:18px;height:18px;accent-color:var(--ball)}
     <div class="row"><span class="k">中心</span><div class="nudge" data-n="1"><button data-d="-1,0">◀</button><button data-d="0,-1">▲</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button></div>
       <span class="grow"></span><button id="eDel" class="danger">削除</button><button id="eClr">全消去</button></div>
     <div class="row"><span class="k">反射面</span><div class="seg" role="group" aria-label="敵での反射のしかた"><button id="eAxis" aria-pressed="true">縦横(ギザギザ)</button><button id="eCirc" aria-pressed="false">円</button></div></div>
-    <p class="hint" id="eHint">HPゲージが見えている敵と、まわりに攻撃ターンの数字が2個以上ある大きい敵(中ボス・ボス)には、読み込み時に仮の円を置きます。大きさと位置は目安なので合わせ直してください。空いた場所をタップで追加、円をタップで選択、ドラッグで移動。</p>
+    <p class="hint" id="eHint">HPゲージか、その左端の属性アイコン(丸い玉)が見えている敵と、まわりに攻撃ターンの数字が2個以上ある大きい敵(中ボス・ボス)には、読み込み時に仮の円を置きます。大きさと位置は目安なので合わせ直してください。空いた場所をタップで追加、円をタップで選択、ドラッグで移動。</p>
   </div>
 
   <div class="pane" id="p-block">
@@ -299,6 +299,40 @@ function detectPanels(img,W,H,wall){
     return keep.map(o=>({x:(o.x+pw/2)*sc-bw/2,y:Math.min((o.y+ph/2)*sc+.012*W-bh/2,wall.b-bh),w:bw,h:bh}));
   }catch(e){return []}
 }
+/* 敵のHPゲージの左端に付く属性アイコン(水属性の青い玉)を探す。ゲージ本体が味方や数字に隠れていても、アイコンが見えていれば敵の位置が分かる。 */
+const ORB_T=Uint8Array.from(atob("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"),c=>c.charCodeAt(0));
+function detectOrbs(img,W,H,wall){
+  try{
+    const n=585,k=n/W,top=Math.max(0,wall.t-.017*W),h=Math.round((wall.b+.009*W-top)*k),c=document.createElement('canvas');c.width=n;c.height=h;
+    const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,0,top,W,h/k,0,0,n,h);
+    const d=x.getImageData(0,0,n,h).data,S_=28,off=[],tv=[];let tm=0;
+    for(let yy=0;yy<S_;yy++)for(let xx=0;xx<S_;xx++)if(Math.hypot(xx-13.5,yy-13.5)<=12.5)for(let ch=0;ch<3;ch++){off.push((yy*n+xx)*4+ch);const v=ORB_T[(yy*S_+xx)*3+ch];tv.push(v);tm+=v}
+    const L=tv.length;tm/=L;let tt=0;for(let i=0;i<L;i++){tv[i]-=tm;tt+=tv[i]*tv[i]}
+    const cs=[];
+    for(let yy=0;yy<=h-S_;yy++)for(let xx=0;xx<=n-S_;xx++){
+      const o=(yy*n+xx)*4,q=o+(14*n+14)*4;if(!(d[q+2]>110&&d[q+2]-d[q]>50))continue;
+      let sm=0,sq=0,cr=0;for(let i=0;i<L;i++){const v=d[o+off[i]];sm+=v;sq+=v*v;cr+=v*tv[i]}
+      const den=Math.sqrt((sq-sm*sm/L)*tt);if(den<=0)continue;const v=cr/den;if(v>=.75)cs.push([v,xx,yy])}
+    /* ほかの属性(火・木・光・闇)用: 色に関係なく、アイコンの外枠(銀の輪と濃い輪)の明暗だけで照合し、内側が鮮やかな色で埋まっていることを確かめる */
+    const N=n*h,gr=new Float32Array(N),sa=new Uint8Array(N);
+    for(let i=0,q=0;i<N;i++,q+=4){const r=d[q],g=d[q+1],b=d[q+2];gr[i]=.299*r+.587*g+.114*b;sa[i]=(Math.max(r,g,b)-Math.min(r,g,b))>80?1:0}
+    const ro=[],rv=[],io=[];let rm=0;
+    for(let yy=0;yy<S_;yy++)for(let xx=0;xx<S_;xx++){const dd=Math.hypot(xx-13.5,yy-13.5);
+      if(dd>=8.5&&dd<=13.5){ro.push(yy*n+xx);const t=(yy*S_+xx)*3,v=.299*ORB_T[t]+.587*ORB_T[t+1]+.114*ORB_T[t+2];rv.push(v);rm+=v}
+      else if(dd<7.5)io.push(yy*n+xx)}
+    const R=rv.length;rm/=R;let rt=0;for(let i=0;i<R;i++){rv[i]-=rm;rt+=rv[i]*rv[i]}
+    const sp=[14*n+14,14*n+10,14*n+18,10*n+14,18*n+14];
+    for(let yy=0;yy<=h-S_;yy++)for(let xx=0;xx<=n-S_;xx++){
+      const o=yy*n+xx;if(sa[o+sp[0]]+sa[o+sp[1]]+sa[o+sp[2]]+sa[o+sp[3]]+sa[o+sp[4]]<3)continue;
+      let sm=0,sq=0,cr=0;for(let i=0;i<R;i++){const v=gr[o+ro[i]];sm+=v;sq+=v*v;cr+=v*rv[i]}
+      const den=Math.sqrt((sq-sm*sm/R)*rt);if(den<=0)continue;const v=cr/den;if(v<.72)continue;
+      let ins=0;for(let i=0;i<io.length;i++)ins+=sa[o+io[i]];if(ins<.6*io.length)continue;
+      cs.push([v,xx,yy])}
+    cs.sort((a,b)=>b[0]-a[0]);const out=[];
+    for(const q of cs){const X=(q[1]+14)/k,Y=(q[2]+14)/k+top;if(!out.some(o=>Math.hypot(o.x-X,o.y-Y)<.04*W))out.push({x:X,y:Y,v:q[0]})}
+    return out;
+  }catch(e){return []}
+}
 /* HPゲージの無い敵(中ボス・ボス): 敵のまわりに出る攻撃ターンの数字(水色・赤・黄、黒い縁取り)を探し、
    ゲージで見つけた敵のものではない数字が2個以上かたまっている場所に、仮の円を置く。 */
 function detectBigEnemies(img,W,H,wall,enemies){
@@ -339,7 +373,7 @@ function detectBigEnemies(img,W,H,wall,enemies){
       for(let a=0;a<g.length;a++)for(let j=0;j<free.length;j++)if(!used[j]&&Math.hypot(free[j].x-free[g[a]].x,free[j].y-free[g[a]].y)<=.27*W){used[j]=true;g.push(j)}
       if(g.length<2)continue;
       const xs=g.map(q=>free[q].x),ys=g.map(q=>free[q].y),ax=Math.min(...xs),bx=Math.max(...xs),ay=Math.min(...ys),by=Math.max(...ys);
-      const o={x:(ax+bx)/2,y:(ay+by)/2,r:Math.max(.075*W,Math.min(.16*W,.5*Math.max(bx-ax,by-ay)+.02*W)),big:true};
+      const o={x:(ax+bx)/2,y:(ay+by)/2,r:Math.max(.075*W,Math.min(.18*W,.7*Math.max(bx-ax,by-ay)+.02*W)),big:true};
       if(!enemies.some(e=>Math.hypot(o.x-e.x,o.y-e.y)<e.r+.5*o.r))out.push(o)}
     return out;
   }catch(e){return []}
@@ -477,7 +511,9 @@ function init(W,H,img){
   S.enemies=[];S.blocks=[];S.selE=S.selB=-1;S.target=null;S.routes=[];S.routeIdx=0;S.lastER=W*.09;
   S.players=[null,null,null,null];S.pIdx=-1;S.turn=-1;S.need=false;
   S.panels=[];S.selP=-1;
-  if(img){S.panels=detectPanels(img,W,H,S.wall);S.blocks=detectBlocks(img,W,H,S.wall);S.enemies=detectEnemies(img,W,H,S.wall);S.nBig=0;{const big=detectBigEnemies(img,W,H,S.wall,S.enemies);S.nBig=big.length;S.enemies=S.enemies.concat(big)}S.players=detectPlayers(img,W,H,S.wall);
+  if(img){S.panels=detectPanels(img,W,H,S.wall);S.blocks=detectBlocks(img,W,H,S.wall);S.enemies=detectEnemies(img,W,H,S.wall);S.nBig=0;
+    for(const o of detectOrbs(img,W,H,S.wall)){const e={x:o.x+.058*W,y:o.y+.013*W-.085*W,r:.07*W};if(!S.enemies.some(q=>Math.hypot(q.x-e.x,q.y-e.y)<.07*W))S.enemies.push(e)}
+    {const big=detectBigEnemies(img,W,H,S.wall,S.enemies);S.nBig=big.length;S.enemies=S.enemies.concat(big)}S.players=detectPlayers(img,W,H,S.wall);
     const f=S.players.findIndex(q=>q);if(f>=0)pickPlayer(f);
     S.turn=auto?detectTurn(img,W,S.wall.b):-1;if(S.turn>=0&&S.players[S.turn])pickPlayer(S.turn)}
   if(!img){
