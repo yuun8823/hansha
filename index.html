@@ -113,8 +113,9 @@ label.chk input{width:18px;height:18px;accent-color:var(--ball)}
     <div class="row"><span class="k">半径</span><input type="range" id="eR"><output id="eROut"></output></div>
     <div class="row"><span class="k">中心</span><div class="nudge" data-n="1"><button data-d="-1,0">◀</button><button data-d="0,-1">▲</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button></div>
       <span class="grow"></span><button id="eDel" class="danger">削除</button><button id="eClr">全消去</button></div>
+    <div class="row"><label class="chk" for="eGhost"><input type="checkbox" id="eGhost">選んだ敵は透過中(当たらない)</label></div>
     <div class="row"><span class="k">反射面</span><div class="seg" role="group" aria-label="敵での反射のしかた"><button id="eAxis" aria-pressed="true">縦横(ギザギザ)</button><button id="eCirc" aria-pressed="false">円</button></div></div>
-    <p class="hint" id="eHint">HPゲージか、その左端の属性アイコン(丸い玉)が見えている敵と、まわりに攻撃ターンの数字が2個以上ある大きい敵(中ボス・ボス)には、読み込み時に仮の円を置きます。大きさと位置は目安なので合わせ直してください。空いた場所をタップで追加、円をタップで選択、ドラッグで移動。</p>
+    <p class="hint" id="eHint">HPゲージか、その左端の属性アイコン(丸い玉)が見えている敵と、まわりに攻撃ターンの数字が2個以上ある大きい敵(中ボス・ボス)には、読み込み時に仮の円を置きます。大きさと位置は目安なので合わせ直してください。体が透けている大きい敵は「透過」と表示し、当たらないものとして計算します(違っていたら円を選んでチェックを外してください)。空いた場所をタップで追加、円をタップで選択、ドラッグで移動。</p>
   </div>
 
   <div class="pane" id="p-block">
@@ -374,7 +375,13 @@ function detectBigEnemies(img,W,H,wall,enemies){
       if(g.length<2)continue;
       const xs=g.map(q=>free[q].x),ys=g.map(q=>free[q].y),ax=Math.min(...xs),bx=Math.max(...xs),ay=Math.min(...ys),by=Math.max(...ys);
       const o={x:(ax+bx)/2,y:(ay+by)/2,r:Math.max(.075*W,Math.min(.18*W,.7*Math.max(bx-ax,by-ay)+.02*W)),big:true};
-      if(!enemies.some(e=>Math.hypot(o.x-e.x,o.y-e.y)<e.r+.5*o.r))out.push(o)}
+      if(enemies.some(e=>Math.hypot(o.x-e.x,o.y-e.y)<e.r+.5*o.r))continue;
+      /* 透過中の敵は当たり判定が無い。体が透けて背景が見えるので、円の中に暗い色がほとんど無いことで見分ける */
+      let tot=0,drk=0;const rr=o.r*.75*k,cx=o.x*k,cy=(o.y-wall.t)*k,mg=.06*n;
+      for(let yy=Math.max(0,Math.floor(cy-rr));yy<Math.min(h,cy+rr);yy+=3)for(let xx=Math.max(mg,Math.floor(cx-rr));xx<Math.min(n-mg,cx+rr);xx+=3){
+        if(Math.hypot(xx-cx,yy-cy)>rr)continue;const q=(yy*n+Math.floor(xx))*4;tot++;if(Math.max(d[q],d[q+1],d[q+2])<120)drk++}
+      if(tot>50&&drk<.18*tot)o.ghost=true;
+      out.push(o)}
     return out;
   }catch(e){return []}
 }
@@ -524,7 +531,7 @@ function init(W,H,img){
   const rng=(el,a,b)=>{el.min=a;el.max=b;el.step=W/2000};
   rng($('eR'),W*.01,W*.4);
   const chip=$('sample');chip.style.display='';clearTimeout(chipT);
-  chip.textContent=!img?'サンプル画面':auto?'枠を自動で合わせました'+(S.blocks.length?'。ブロック'+S.blocks.length+'個':'')+(S.panels.length?'。パネル'+S.panels.length+'枚':'')+(S.enemies.length?'。敵'+S.enemies.length+'体を仮置き'+(S.nBig?'(うち大型'+S.nBig+'体は数字から推定)':''):'')+(S.turn>=0?'。手番は'+['1st','2nd','3rd','4th'][S.turn]:''):'枠を自動で合わせられませんでした。壁タブで合わせてください';
+  chip.textContent=!img?'サンプル画面':auto?'枠を自動で合わせました'+(S.blocks.length?'。ブロック'+S.blocks.length+'個':'')+(S.panels.length?'。パネル'+S.panels.length+'枚':'')+(S.enemies.length?'。敵'+S.enemies.length+'体を仮置き'+(S.nBig?'(うち大型'+S.nBig+'体は数字から推定'+(S.enemies.some(e=>e.ghost)?'、透過中'+S.enemies.filter(e=>e.ghost).length+'体は当たらない扱い':'')+')':''):'')+(S.turn>=0?'。手番は'+['1st','2nd','3rd','4th'][S.turn]:''):'枠を自動で合わせられませんでした。壁タブで合わせてください';
   if(img&&auto)chipT=setTimeout(()=>{chip.style.display='none'},3500);
   $('tabWall').hidden=!(img&&!auto); // 壁の位置は全ステージ共通。自動認識に失敗したときだけ手動調整を出す
   if($('tabWall').hidden&&S.mode==='wall')document.querySelector('nav button[data-m="aim"]').click();
@@ -568,7 +575,7 @@ function trace(theta=S.theta,n=S.n){
     if(d.x<0)take({t:Math.max(0,(bx.l-p.x)/d.x),nx:1,ny:0},'wall',1);
     if(d.y>0)take({t:Math.max(0,(bx.b-p.y)/d.y),nx:0,ny:-1},'wall',2);
     if(d.y<0)take({t:Math.max(0,(bx.t-p.y)/d.y),nx:0,ny:1},'wall',3);
-    if(ty==='reflect')S.enemies.forEach((e,j)=>take(rayCircle(p,d,e.x,e.y,e.r+r),'enemy',j));
+    if(ty==='reflect')S.enemies.forEach((e,j)=>{if(!e.ghost)take(rayCircle(p,d,e.x,e.y,e.r+r),'enemy',j)});
     if(!S.anti)S.blocks.forEach((b,j)=>take(rayBox(p,d,b.x-r,b.y-r,b.x+b.w+r,b.y+b.h+r),'block',j));
     if(!isFinite(best.t))break;
     // 撃種変化パネル: 次の衝突より手前で、まだ踏んでいないパネルに触れるならそこで撃種を入れ替える(同じパネルは1回だけ)
@@ -581,6 +588,7 @@ function trace(theta=S.theta,n=S.n){
     }
     const tt=pk>=0?pt:best.t,q={x:p.x+d.x*tt,y:p.y+d.y*tt};
     if(ty==='pierce')S.enemies.forEach((e,j)=>{ // 線分と敵円の最短距離で通過判定
+      if(e.ghost)return;
       const vx=q.x-p.x,vy=q.y-p.y,L=vx*vx+vy*vy||1,s=clamp(((e.x-p.x)*vx+(e.y-p.y)*vy)/L,0,1);
       if(Math.hypot(p.x+vx*s-e.x,p.y+vy*s-e.y)<=e.r+r)out.crossE.add(j);
     });
@@ -694,6 +702,11 @@ function render(c,v,cw,pr){
   });
   // 敵の当たり判定
   S.enemies.forEach((e,j)=>{
+    if(e.ghost){ // 透過中: 当たらないので、灰色の点線だけ出す
+      c.setLineDash([7*u,6*u]);c.strokeStyle='rgba(255,255,255,.75)';c.lineWidth=2*u;c.beginPath();c.arc(e.x,e.y,e.r,0,7);c.stroke();c.setLineDash([]);
+      c.font='700 '+13*u+'px sans-serif';c.textAlign='center';c.textBaseline='middle';c.lineWidth=3*u;c.strokeStyle='rgba(0,0,0,.7)';c.strokeText('透過',e.x,e.y);c.fillStyle='#fff';c.fillText('透過',e.x,e.y);
+      if(S.mode==='enemy'&&j===S.selE){c.setLineDash([5*u,4*u]);c.strokeStyle='#fff';c.lineWidth=1.5*u;c.beginPath();c.arc(e.x,e.y,e.r+4*u,0,7);c.stroke();c.setLineDash([])}
+      return}
     const hit=tr.hitE.has(j)||tr.crossE.has(j);
     c.beginPath();c.arc(e.x,e.y,e.r,0,7);c.fillStyle=hit?'rgba(255,93,122,.3)':'rgba(255,93,122,.12)';c.fill();
     c.strokeStyle=C.enemy;c.lineWidth=(hit?3:2)*u;c.stroke();
@@ -805,7 +818,7 @@ function sync(){
     :S.routes.length?'ルート '+(S.routeIdx+1)+' / '+S.routes.length+'(ブレに強い順)。別のルートで切り替えられます。':S.n+'回反射で届くルートがありません。反射回数を変えてみてください。';
   document.querySelectorAll('#pSeg button').forEach((b,i)=>{b.disabled=!S.img;b.classList.toggle('miss',!S.players[i]);b.classList.toggle('turn',i===S.turn);b.setAttribute('aria-pressed',i===S.pIdx)});
   const e=S.enemies[S.selE];
-  $('eR').disabled=!e;$('eDel').disabled=!e;$('eR').value=e?e.r:S.lastER;$('eROut').value=e?px(e.r):'—';
+  $('eR').disabled=!e;$('eDel').disabled=!e;$('eGhost').disabled=!e;$('eGhost').checked=!!(e&&e.ghost);$('eR').value=e?e.r:S.lastER;$('eROut').value=e?px(e.r):'—';
   const b=S.blocks[S.selB];
   $('kDel').disabled=!b;const cell=S.W/8;
   $('kWOut').value=Math.max(1,Math.round((b?b.w:S.lastBW*cell)/cell));$('kHOut').value=Math.max(1,Math.round((b?b.h:S.lastBH*cell)/cell));
@@ -895,6 +908,7 @@ document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()
 $('tReflect').onclick=()=>{S.type='reflect';save();draw()};
 $('tPierce').onclick=()=>{S.type='pierce';save();draw()};
 $('ssChk').onchange=ev=>{S.ss=ev.target.checked;draw()};
+$('eGhost').onchange=ev=>{const e=S.enemies[S.selE];if(e){e.ghost=ev.target.checked;draw()}};
 $('pDel').onclick=()=>{if(S.selP>=0){S.panels.splice(S.selP,1);S.selP=S.panels.length-1;draw()}};
 $('pClr').onclick=()=>{S.panels=[];S.selP=-1;draw()};
 $('fanBtn').onclick=()=>{S.fan=!S.fan;draw()};
