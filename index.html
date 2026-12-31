@@ -114,7 +114,7 @@ label.chk input{width:18px;height:18px;accent-color:var(--ball)}
     <div class="row"><span class="k">中心</span><div class="nudge" data-n="1"><button data-d="-1,0">◀</button><button data-d="0,-1">▲</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button></div>
       <span class="grow"></span><button id="eDel" class="danger">削除</button><button id="eClr">全消去</button></div>
     <div class="row"><span class="k">反射面</span><div class="seg" role="group" aria-label="敵での反射のしかた"><button id="eAxis" aria-pressed="true">縦横(ギザギザ)</button><button id="eCirc" aria-pressed="false">円</button></div></div>
-    <p class="hint" id="eHint">HPゲージが見えている敵には、読み込み時に仮の円を置きます。大きさと位置は目安なので合わせ直してください。空いた場所をタップで追加、円をタップで選択、ドラッグで移動。</p>
+    <p class="hint" id="eHint">HPゲージが見えている敵と、まわりに攻撃ターンの数字が2個以上ある大きい敵(中ボス・ボス)には、読み込み時に仮の円を置きます。大きさと位置は目安なので合わせ直してください。空いた場所をタップで追加、円をタップで選択、ドラッグで移動。</p>
   </div>
 
   <div class="pane" id="p-block">
@@ -299,6 +299,51 @@ function detectPanels(img,W,H,wall){
     return keep.map(o=>({x:(o.x+pw/2)*sc-bw/2,y:Math.min((o.y+ph/2)*sc+.012*W-bh/2,wall.b-bh),w:bw,h:bh}));
   }catch(e){return []}
 }
+/* HPゲージの無い敵(中ボス・ボス): 敵のまわりに出る攻撃ターンの数字(水色・赤・黄、黒い縁取り)を探し、
+   ゲージで見つけた敵のものではない数字が2個以上かたまっている場所に、仮の円を置く。 */
+function detectBigEnemies(img,W,H,wall,enemies){
+  try{
+    const n=1170,k=n/W,h=Math.round((wall.b-wall.t)*k),c=document.createElement('canvas');c.width=n;c.height=h;
+    const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,0,wall.t,W,wall.b-wall.t,0,0,n,h);
+    const d=x.getImageData(0,0,n,h).data,N=n*h,cls=new Uint8Array(N),dk=new Uint8Array(N);
+    for(let i=0,p=0;i<N;i++,p+=4){const r=d[p],g=d[p+1],b=d[p+2];
+      if(r<70&&g<70&&b<70)dk[i]=1;
+      else if(r<=95&&g>=150&&b>=150&&Math.abs(g-b)<=45)cls[i]=1;
+      else if(r>=160&&g<=40&&b<=40)cls[i]=2;
+      else if(r>=215&&g>=205&&b<=130&&Math.abs(r-g)<=30)cls[i]=3}
+    const seen=new Uint8Array(N),st=new Int32Array(N),digs=[];
+    for(let s0=0;s0<N;s0++){
+      if(!cls[s0]||seen[s0])continue;
+      const t=cls[s0];let sp=0,a=0,x0=n,x1=0,y0=h,y1=0;const px=[];st[sp++]=s0;seen[s0]=1;
+      while(sp){const i=st[--sp],xx=i%n,yy=(i-xx)/n;a++;if(a<=9000)px.push(i);
+        if(xx<x0)x0=xx;if(xx>x1)x1=xx;if(yy<y0)y0=yy;if(yy>y1)y1=yy;
+        for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=xx+dx,Y=yy+dy;if(X<0||Y<0||X>=n||Y>=h)continue;const j=Y*n+X;if(cls[j]===t&&!seen[j]){seen[j]=1;st[sp++]=j}}}
+      const w=x1-x0+1,hh=y1-y0+1;
+      if(hh<26||hh>95||w<10||w>80||hh<.75*w||a<.4*w*hh||a>9000)continue;
+      /* 縁取りの確認: 数字から2〜5px外側の帯の半分以上が黒いこと */
+      const P=6,bw=w+2*P,bh=hh+2*P,m=new Uint8Array(bw*bh);
+      for(const i of px){const xx=i%n,yy=(i-xx)/n;m[(yy-y0+P)*bw+xx-x0+P]=1}
+      const dil=(src,rad)=>{const t1=new Uint8Array(bw*bh),t2=new Uint8Array(bw*bh);
+        for(let yy=0;yy<bh;yy++)for(let xx=0;xx<bw;xx++){let v=0;for(let q=Math.max(0,xx-rad);q<=Math.min(bw-1,xx+rad)&&!v;q++)v=src[yy*bw+q];t1[yy*bw+xx]=v}
+        for(let yy=0;yy<bh;yy++)for(let xx=0;xx<bw;xx++){let v=0;for(let q=Math.max(0,yy-rad);q<=Math.min(bh-1,yy+rad)&&!v;q++)v=t1[q*bw+xx];t2[yy*bw+xx]=v}
+        return t2};
+      const o5=dil(m,5),o1=dil(m,1);let ring=0,dark=0;
+      for(let yy=0;yy<bh;yy++)for(let xx=0;xx<bw;xx++){const q=yy*bw+xx;if(o5[q]&&!o1[q]){ring++;const X=xx+x0-P,Y=yy+y0-P;if(X>=0&&Y>=0&&X<n&&Y<h&&dk[Y*n+X])dark++}}
+      if(dark<.5*ring)continue;
+      digs.push({x:(x0+w/2)/k,y:(y0+hh/2)/k+wall.t});
+    }
+    /* 画面上端に並ぶ数字と、ゲージで見つけた敵のまわりの数字は除く */
+    const free=digs.filter(q=>q.y>wall.t+.07*W&&!enemies.some(e=>Math.hypot(q.x-e.x,q.y-e.y)<Math.max(e.r*2.1,.15*W)));
+    const used=new Array(free.length).fill(false),out=[];
+    for(let i=0;i<free.length;i++){if(used[i])continue;const g=[i];used[i]=true;
+      for(let a=0;a<g.length;a++)for(let j=0;j<free.length;j++)if(!used[j]&&Math.hypot(free[j].x-free[g[a]].x,free[j].y-free[g[a]].y)<=.27*W){used[j]=true;g.push(j)}
+      if(g.length<2)continue;
+      const xs=g.map(q=>free[q].x),ys=g.map(q=>free[q].y),ax=Math.min(...xs),bx=Math.max(...xs),ay=Math.min(...ys),by=Math.max(...ys);
+      const o={x:(ax+bx)/2,y:(ay+by)/2,r:Math.max(.075*W,Math.min(.16*W,.5*Math.max(bx-ax,by-ay)+.02*W)),big:true};
+      if(!enemies.some(e=>Math.hypot(o.x-e.x,o.y-e.y)<e.r+.5*o.r))out.push(o)}
+    return out;
+  }catch(e){return []}
+}
 /* 敵の足元にあるHPゲージ(白い縁のカプセル)を探し、その少し上に仮の円を置く。位置と大きさは目安。 */
 function detectEnemies(img,W,H,wall){
   try{
@@ -432,7 +477,7 @@ function init(W,H,img){
   S.enemies=[];S.blocks=[];S.selE=S.selB=-1;S.target=null;S.routes=[];S.routeIdx=0;S.lastER=W*.09;
   S.players=[null,null,null,null];S.pIdx=-1;S.turn=-1;S.need=false;
   S.panels=[];S.selP=-1;
-  if(img){S.panels=detectPanels(img,W,H,S.wall);S.blocks=detectBlocks(img,W,H,S.wall);S.enemies=detectEnemies(img,W,H,S.wall);S.players=detectPlayers(img,W,H,S.wall);
+  if(img){S.panels=detectPanels(img,W,H,S.wall);S.blocks=detectBlocks(img,W,H,S.wall);S.enemies=detectEnemies(img,W,H,S.wall);S.nBig=0;{const big=detectBigEnemies(img,W,H,S.wall,S.enemies);S.nBig=big.length;S.enemies=S.enemies.concat(big)}S.players=detectPlayers(img,W,H,S.wall);
     const f=S.players.findIndex(q=>q);if(f>=0)pickPlayer(f);
     S.turn=auto?detectTurn(img,W,S.wall.b):-1;if(S.turn>=0&&S.players[S.turn])pickPlayer(S.turn)}
   if(!img){
@@ -443,7 +488,7 @@ function init(W,H,img){
   const rng=(el,a,b)=>{el.min=a;el.max=b;el.step=W/2000};
   rng($('eR'),W*.01,W*.4);
   const chip=$('sample');chip.style.display='';clearTimeout(chipT);
-  chip.textContent=!img?'サンプル画面':auto?'枠を自動で合わせました'+(S.blocks.length?'。ブロック'+S.blocks.length+'個':'')+(S.panels.length?'。パネル'+S.panels.length+'枚':'')+(S.enemies.length?'。敵'+S.enemies.length+'体を仮置き':'')+(S.turn>=0?'。手番は'+['1st','2nd','3rd','4th'][S.turn]:''):'枠を自動で合わせられませんでした。壁タブで合わせてください';
+  chip.textContent=!img?'サンプル画面':auto?'枠を自動で合わせました'+(S.blocks.length?'。ブロック'+S.blocks.length+'個':'')+(S.panels.length?'。パネル'+S.panels.length+'枚':'')+(S.enemies.length?'。敵'+S.enemies.length+'体を仮置き'+(S.nBig?'(うち大型'+S.nBig+'体は数字から推定)':''):'')+(S.turn>=0?'。手番は'+['1st','2nd','3rd','4th'][S.turn]:''):'枠を自動で合わせられませんでした。壁タブで合わせてください';
   if(img&&auto)chipT=setTimeout(()=>{chip.style.display='none'},3500);
   $('tabWall').hidden=!(img&&!auto); // 壁の位置は全ステージ共通。自動認識に失敗したときだけ手動調整を出す
   if($('tabWall').hidden&&S.mode==='wall')document.querySelector('nav button[data-m="aim"]').click();
