@@ -45,7 +45,7 @@ header h1{font-size:16px;font-weight:700;margin:0;flex:1;letter-spacing:.04em}
 .pick:focus-within{outline:2px solid #fff;outline-offset:2px}
 </style>
 <header>
-  <h1>反射読み<small style="display:block;font-size:9px;font-weight:400;opacity:.6;line-height:1">版 12/31-7</small></h1>
+  <h1>反射読み<small style="display:block;font-size:9px;font-weight:400;opacity:.6;line-height:1">版 12/31-8</small></h1>
   <div class="seg" id="pSeg" role="group" aria-label="手番のキャラ"><button data-p="0" aria-pressed="false">1st</button><button data-p="1" aria-pressed="false">2nd</button><button data-p="2" aria-pressed="false">3rd</button><button data-p="3" aria-pressed="false">4th</button></div>
   <label class="pick" for="file">スクショを選ぶ<input type="file" id="file" accept="image/*"></label>
 </header>
@@ -645,7 +645,11 @@ function layout(){
   const w=S.wall,m=(w.r-w.l)*.03;
   V=S.mode==='wall'?{x:0,y:0,w:S.W,h:S.H}:{x:w.l-m,y:w.t-m,w:w.r-w.l+2*m,h:w.b-w.t+2*m};
   if(S.zoom&&S.mode==='aim'){ // 拡大: 自キャラから撃つ向きへ少し進んだあたりを中心に2.4倍で見る(矢印が届く範囲の目印を確かめる用)
-    const z=2.4,vw=V.w/z,vh=V.h/z,cx=S.ball.x+Math.cos(S.theta)*.2*S.W,cy=S.ball.y+Math.sin(S.theta)*.2*S.W;
+    /* 自キャラと1反射目(1本目の矢印の先)が両方入る範囲で、できるだけ大きく(最大2.4倍)見せる */
+    let q=null;try{q=trace(S.theta,1).pts[1]}catch(e){}
+    if(!q)q={x:S.ball.x+Math.cos(S.theta)*.2*S.W,y:S.ball.y+Math.sin(S.theta)*.2*S.W};
+    const pad=.11*S.W,nw=Math.abs(q.x-S.ball.x)+2*pad,nh=Math.abs(q.y-S.ball.y)+2*pad;
+    const z=clamp(Math.min(V.w/nw,V.h/nh),1,2.4),vw=V.w/z,vh=V.h/z,cx=(S.ball.x+q.x)/2,cy=(S.ball.y+q.y)/2;
     V={x:clamp(cx-vw/2,V.x,V.x+V.w-vw),y:clamp(cy-vh/2,V.y,V.y+V.h-vh),w:vw,h:vh};
   }
   const sw=stage.clientWidth-12,sh=stage.clientHeight-12;
