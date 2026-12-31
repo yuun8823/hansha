@@ -126,6 +126,10 @@ label.chk input{width:18px;height:18px;accent-color:var(--ball)}
     <p class="hint">ブロックは読み込み時に自動で置きます。足りない分は、横と縦の個数を決めてから空いた場所をタップすると、まとめて置けます。近くのブロックには自動でそろいます。</p>
   </div>
 
+  <div class="pane" id="p-panel">
+    <div class="row"><label class="chk" for="ssChk"><input type="checkbox" id="ssChk">ストライクショット中(パネル無効)</label><span class="grow"></span><button id="pDel" class="danger">削除</button><button id="pClr">全消去</button></div>
+    <p class="hint">撃種変化パネルは読み込み時に自動で置きます(黄色の点線)。通過すると反射と貫通が入れ替わり、同じパネルは1ショットに1回だけ効きます。経路は反射の区間が白、貫通の区間が水色です。足りない分は空いた場所をタップで追加、パネルをタップで選択、ドラッグで移動。</p>
+  </div>
   <div class="pane" id="p-wall">
     <p class="hint">白い枠は、キャラの中心(経路の線)が折り返す位置です。スクショを読み込むとHPバーの位置から自動で合わせます。ずれているときだけ4辺をドラッグして直してください。</p>
     <div class="row"><button id="wReset">枠を初期位置に戻す</button></div>
@@ -142,6 +146,7 @@ nav button[aria-pressed=true]{color:var(--text);font-weight:700;border-top-color
   <button data-m="ball" aria-pressed="false">自キャラ</button>
   <button data-m="enemy" aria-pressed="false">敵</button>
   <button data-m="block" aria-pressed="false">ブロック</button>
+  <button data-m="panel" aria-pressed="false">パネル</button>
   <button data-m="wall" id="tabWall" aria-pressed="false" hidden>壁</button>
 </nav>
 
@@ -153,7 +158,7 @@ const DEF_WF={l:0,t:.174,r:1,b:.694}; // 1170x2532の画面録画から測った
 const VIS_R=.075; // キャラの見た目の半径(画面幅に対する割合)。位置合わせ用の表示にだけ使う
 const BALL_R=.0467; // 自キャラの半径(画面幅に対する割合)。動画の壁反射から実測した固定値
 const S={img:null,W:900,H:1600,wall:{l:0,t:0,r:0,b:0},ball:{x:0,y:0,r:0},theta:-Math.PI/3,type:'reflect',n:4,anti:false,
-  enemies:[],blocks:[],mode:'aim',selE:-1,selB:-1,lastER:0,lastBW:1,lastBH:1,target:null,routes:[],routeIdx:0,fan:false,zoom:false,tol:[0,0],pinch:false,turn:-1,eN:'axis',am:'first',players:[null,null,null,null],pIdx:-1};
+  enemies:[],blocks:[],mode:'aim',selE:-1,selB:-1,lastER:0,lastBW:1,lastBH:1,target:null,routes:[],routeIdx:0,fan:false,zoom:false,tol:[0,0],pinch:false,turn:-1,panels:[],selP:-1,ss:false,eN:'axis',am:'first',players:[null,null,null,null],pIdx:-1};
 let pref={wf:{...DEF_WF},br:.0467,n:4,type:'reflect',anti:false,eN:'axis',am:'first'};
 try{Object.assign(pref,JSON.parse(localStorage.getItem('hansha-pref3')||'{}'))}catch(e){}
 function save(){
@@ -262,6 +267,38 @@ function detectBlocks(img,W,H,wall){
     return blocks;
   }catch(e){return []}
 }
+/* 撃種変化パネル(ひび割れた淡い石板に、左が黄色・右が水色の回転矢印)を色の並びで探す */
+function detectPanels(img,W,H,wall){
+  try{
+    const n=390,sc=W/n,h=Math.round(H/sc),c=document.createElement('canvas');c.width=n;c.height=h;
+    const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,0,0,n,h);
+    const d=x.getImageData(0,0,n,h).data,n1=n+1,Iy=new Uint32Array(n1*(h+1)),Ic=new Uint32Array(n1*(h+1)),Ib=new Uint32Array(n1*(h+1));
+    const y0=Math.max(0,Math.floor(wall.t/sc)),y1=Math.min(h,Math.floor(wall.b/sc));
+    for(let yy=0;yy<h;yy++){let a=0,k=0,e=0;for(let xx=0;xx<n;xx++){
+      if(yy>=y0&&yy<y1){const i=(yy*n+xx)*4,r=d[i],g=d[i+1],b=d[i+2];
+        if(r>=210&&g>=190&&b>=60&&b<=175&&r-b>=65)a++;
+        if(g>=210&&b>=185&&r>=110&&r<=190&&g-r>=40)k++;
+        if(r>=205&&g>=195&&b>=160&&b<=218&&r-b>=15&&r-b<=62)e++}
+      const o=(yy+1)*n1+xx+1,u=yy*n1+xx+1;Iy[o]=Iy[u]+a;Ic[o]=Ic[u]+k;Ib[o]=Ib[u]+e}}
+    const fr=(T,xa,ya,xb,yb)=>{xa=Math.max(0,Math.min(n,Math.round(xa)));xb=Math.max(0,Math.min(n,Math.round(xb)));ya=Math.max(0,Math.min(h,Math.round(ya)));yb=Math.max(0,Math.min(h,Math.round(yb)));
+      const ar=(xb-xa)*(yb-ya);return ar<=0?0:(T[yb*n1+xb]-T[ya*n1+xb]-T[yb*n1+xa]+T[ya*n1+xa])/ar};
+    const pw=.141*n,ph=.121*n,cs=[];
+    for(let yy=y0;yy<=Math.floor(y1-ph*.6);yy++)for(let xx=Math.floor(-pw*.3);xx<=Math.floor(n-pw*.7);xx++){
+      const a=fr(Iy,xx+.12*pw,yy+.15*ph,xx+.5*pw,yy+.8*ph);if(a<.15)continue;
+      const k=fr(Ic,xx+.5*pw,yy+.15*ph,xx+.88*pw,yy+.8*ph);if(k<.15)continue;
+      const e=fr(Ib,xx,yy,xx+pw,yy+ph);if(e<.03)continue;
+      cs.push([a+k+e,xx,yy,a,k,e])}
+    cs.sort((p,q)=>q[0]-p[0]);const gs=[];
+    for(const q of cs){if(gs.some(o=>Math.abs(q[1]-o.cx)<=pw*.6&&Math.abs(q[2]-o.cy)<=ph*.6))continue;
+      const grp=cs.filter(t=>Math.abs(t[1]-q[1])<=pw*.3&&Math.abs(t[2]-q[2])<=ph*.3&&t[0]>=q[0]-.06);
+      gs.push({cx:q[1],cy:q[2],a:q[3],k:q[4],e:q[5],x:grp.reduce((u,t)=>u+t[1],0)/grp.length,y:grp.reduce((u,t)=>u+t[2],0)/grp.length})}
+    /* 壁ぎわや敵の下で色が薄いパネルは、矢印の色がはっきりしているか、左右対称の位置にもう1枚あるときだけ採用する */
+    const ok=o=>(o.e>=.07)||(o.a>=.3&&o.k>=.3)||gs.some(t=>t!==o&&Math.abs((t.x+pw/2)-(n-(o.x+pw/2)))<=pw*.2&&Math.abs(t.y-o.y)<=ph*.25);
+    const keep=gs.filter(ok);
+    const bw=.135*W,bh=.115*W;
+    return keep.map(o=>({x:(o.x+pw/2)*sc-bw/2,y:Math.min((o.y+ph/2)*sc+.012*W-bh/2,wall.b-bh),w:bw,h:bh}));
+  }catch(e){return []}
+}
 /* 敵の足元にあるHPゲージ(白い縁のカプセル)を探し、その少し上に仮の円を置く。位置と大きさは目安。 */
 function detectEnemies(img,W,H,wall){
   try{
@@ -335,7 +372,20 @@ function detectPlayers(img,W,H,wall){
         const o=yy*n+xx;let ov=0;for(let q=0;q<ts;q++)ov+=m[o+pts[q]];
         const v=ov/Math.sqrt(cnt*ts);if(v>best){best=v;bx=xx;by=yy}
       }
-      if(best>=.72)res[k]={x:(bx+tw/2)*sc,y:(by+th/2)*sc+.064*W};
+      if(best>=.72){res[k]={x:(bx+tw/2)*sc,y:(by+th/2)*sc+.064*W};return}
+      /* 文字の上側がHPバーに隠れているとき: バーの下端あたりで、文字の下半分だけを照合する */
+      const ya=Math.round((wall.t+.009*W)/sc),yb=Math.round((wall.t+.029*W)/sc);let pb=0,px=0,py=0;
+      for(let c=2;c<=Math.floor(th*.6);c++){
+        const pp=[];rows.forEach((r,dy)=>{if(dy>=c)for(let dx=0;dx<tw;dx++)if(r[dx]==='1')pp.push((dy-c)*n+dx)});
+        const ps=pp.length,hh=th-c;if(ps<.4*ts)break;
+        for(let yy=ya;yy<=yb&&yy+hh<=h;yy++)for(let xx=0;xx<=n-tw;xx++){
+          const cnt=I[(yy+hh)*n1+xx+tw]-I[yy*n1+xx+tw]-I[(yy+hh)*n1+xx]+I[yy*n1+xx];
+          if(cnt<.7*ps||cnt>1.5*ps)continue;
+          const up=I[yy*n1+xx+tw]-I[(yy-c)*n1+xx+tw]-I[yy*n1+xx]+I[(yy-c)*n1+xx];if(up>.12*c*tw)continue;
+          const o=yy*n+xx;let ov=0;for(let q=0;q<ps;q++)ov+=m[o+pp[q]];
+          const v=ov/Math.sqrt(cnt*ps);if(v>pb){pb=v;px=xx;py=yy-c}
+        }}
+      if(pb>=.6)res[k]={x:(px+tw/2)*sc,y:(py+th/2)*sc+.064*W,part:true};
     });
   }catch(e){}
   return res;
@@ -362,9 +412,9 @@ function pickPlayer(i,manual){
   if(!q){ // 文字がHPバーなどに隠れて見つからなかったキャラ。画面上部に仮置きして、手で合わせてもらう
     if(!manual||!S.img)return;
     const w=S.wall;q=S.players[i]={x:(w.l+w.r)/2,y:w.t+S.ball.r};
-    S.pIdx=i;S.ball.x=q.x;S.ball.y=q.y;keepBall();
+    S.pIdx=i;S.ball.x=q.x;S.ball.y=q.y;keepBall();S.need=true;
     const chip=$('sample');clearTimeout(chipT);chip.style.display='';
-    chip.textContent=['1st','2nd','3rd','4th'][i]+'は自動で見つかりませんでした。円をキャラに合わせてください';
+    chip.textContent=['1st','2nd','3rd','4th'][i]+'が見つかりません(HPバーや他のキャラの裏)。キャラをタップしてください';
     chipT=setTimeout(()=>{chip.style.display='none'},6000);
     if(S.mode!=='ball')document.querySelector('nav button[data-m="ball"]').click();
     return;
@@ -380,8 +430,9 @@ function init(W,H,img){
   const w=S.wall;
   S.ball={x:(w.l+w.r)/2,y:w.b-(w.b-w.t)*.18,r:BALL_R*W};
   S.enemies=[];S.blocks=[];S.selE=S.selB=-1;S.target=null;S.routes=[];S.routeIdx=0;S.lastER=W*.09;
-  S.players=[null,null,null,null];S.pIdx=-1;S.turn=-1;
-  if(img){S.blocks=detectBlocks(img,W,H,S.wall);S.enemies=detectEnemies(img,W,H,S.wall);S.players=detectPlayers(img,W,H,S.wall);
+  S.players=[null,null,null,null];S.pIdx=-1;S.turn=-1;S.need=false;
+  S.panels=[];S.selP=-1;
+  if(img){S.panels=detectPanels(img,W,H,S.wall);S.blocks=detectBlocks(img,W,H,S.wall);S.enemies=detectEnemies(img,W,H,S.wall);S.players=detectPlayers(img,W,H,S.wall);
     const f=S.players.findIndex(q=>q);if(f>=0)pickPlayer(f);
     S.turn=auto?detectTurn(img,W,S.wall.b):-1;if(S.turn>=0&&S.players[S.turn])pickPlayer(S.turn)}
   if(!img){
@@ -392,7 +443,7 @@ function init(W,H,img){
   const rng=(el,a,b)=>{el.min=a;el.max=b;el.step=W/2000};
   rng($('eR'),W*.01,W*.4);
   const chip=$('sample');chip.style.display='';clearTimeout(chipT);
-  chip.textContent=!img?'サンプル画面':auto?'枠を自動で合わせました'+(S.blocks.length?'。ブロック'+S.blocks.length+'個':'')+(S.enemies.length?'。敵'+S.enemies.length+'体を仮置き':'')+(S.turn>=0?'。手番は'+['1st','2nd','3rd','4th'][S.turn]:''):'枠を自動で合わせられませんでした。壁タブで合わせてください';
+  chip.textContent=!img?'サンプル画面':auto?'枠を自動で合わせました'+(S.blocks.length?'。ブロック'+S.blocks.length+'個':'')+(S.panels.length?'。パネル'+S.panels.length+'枚':'')+(S.enemies.length?'。敵'+S.enemies.length+'体を仮置き':'')+(S.turn>=0?'。手番は'+['1st','2nd','3rd','4th'][S.turn]:''):'枠を自動で合わせられませんでした。壁タブで合わせてください';
   if(img&&auto)chipT=setTimeout(()=>{chip.style.display='none'},3500);
   $('tabWall').hidden=!(img&&!auto); // 壁の位置は全ステージ共通。自動認識に失敗したときだけ手動調整を出す
   if($('tabWall').hidden&&S.mode==='wall')document.querySelector('nav button[data-m="aim"]').click();
@@ -423,30 +474,39 @@ function rayBox(p,d,x0,y0,x1,y1){
 }
 function trace(theta=S.theta,n=S.n){
   const r=S.ball.r,w=S.wall,bx={l:w.l+r,r:w.r-r,t:w.t+r,b:w.b-r};
-  const out={pts:[],hitE:new Map(),crossE:new Set()};
+  // pts: 開始点と各反射点 / path: 描画用(パネル通過点も含む。tyはその点から先の撃種) / sw: 撃種が変わった点
+  const out={pts:[],path:[],sw:[],hitE:new Map(),crossE:new Set()};
   if(bx.r<=bx.l||bx.b<=bx.t)return out;
   let p={x:clamp(S.ball.x,bx.l,bx.r),y:clamp(S.ball.y,bx.t,bx.b)},d={x:Math.cos(theta),y:Math.sin(theta)};
-  out.pts.push({x:p.x,y:p.y,kind:'start'});
-  for(let i=0;i<=n;i++){
+  let ty=S.type,i=0,guard=0;const used=new Set(),pan=S.ss?[]:S.panels;
+  out.pts.push({x:p.x,y:p.y,kind:'start'});out.path.push({x:p.x,y:p.y,ty,hits:0});
+  while(i<=n&&guard++<200){
     let best={t:Infinity};
     const take=(h,kind,idx)=>{if(h&&h.t<best.t)best={...h,kind,idx}};
     if(d.x>0)take({t:Math.max(0,(bx.r-p.x)/d.x),nx:-1,ny:0},'wall',0);
     if(d.x<0)take({t:Math.max(0,(bx.l-p.x)/d.x),nx:1,ny:0},'wall',1);
     if(d.y>0)take({t:Math.max(0,(bx.b-p.y)/d.y),nx:0,ny:-1},'wall',2);
     if(d.y<0)take({t:Math.max(0,(bx.t-p.y)/d.y),nx:0,ny:1},'wall',3);
-    if(S.type==='reflect')S.enemies.forEach((e,j)=>take(rayCircle(p,d,e.x,e.y,e.r+r),'enemy',j));
-    if(!S.anti)S.blocks.forEach((b,j)=>{
-      const x0=b.x,y0=b.y,x1=b.x+b.w,y1=b.y+b.h;
-      take(rayBox(p,d,x0-r,y0-r,x1+r,y1+r),'block',j);
-      
-      
-    });
+    if(ty==='reflect')S.enemies.forEach((e,j)=>take(rayCircle(p,d,e.x,e.y,e.r+r),'enemy',j));
+    if(!S.anti)S.blocks.forEach((b,j)=>take(rayBox(p,d,b.x-r,b.y-r,b.x+b.w+r,b.y+b.h+r),'block',j));
     if(!isFinite(best.t))break;
-    const q={x:p.x+d.x*best.t,y:p.y+d.y*best.t};
-    if(S.type==='pierce')S.enemies.forEach((e,j)=>{ // 線分と敵円の最短距離で通過判定
+    // 撃種変化パネル: 次の衝突より手前で、まだ踏んでいないパネルに触れるならそこで撃種を入れ替える(同じパネルは1回だけ)
+    let pt=best.t,pk=-1;
+    for(let j=0;j<pan.length;j++){
+      if(used.has(j))continue;
+      const b=pan[j],x0=b.x-r,y0=b.y-r,x1=b.x+b.w+r,y1=b.y+b.h+r;let t=Infinity;
+      if(p.x>=x0&&p.x<=x1&&p.y>=y0&&p.y<=y1)t=0;else{const hh=rayBox(p,d,x0,y0,x1,y1);if(hh)t=hh.t}
+      if(t<pt){pt=t;pk=j}
+    }
+    const tt=pk>=0?pt:best.t,q={x:p.x+d.x*tt,y:p.y+d.y*tt};
+    if(ty==='pierce')S.enemies.forEach((e,j)=>{ // 線分と敵円の最短距離で通過判定
       const vx=q.x-p.x,vy=q.y-p.y,L=vx*vx+vy*vy||1,s=clamp(((e.x-p.x)*vx+(e.y-p.y)*vy)/L,0,1);
       if(Math.hypot(p.x+vx*s-e.x,p.y+vy*s-e.y)<=e.r+r)out.crossE.add(j);
     });
+    if(pk>=0){
+      used.add(pk);ty=ty==='reflect'?'pierce':'reflect';
+      out.sw.push({x:q.x,y:q.y,idx:pk,to:ty});out.path.push({x:q.x,y:q.y,ty,hits:i});p=q;continue;
+    }
     if(best.kind==='enemy'&&!out.hitE.has(best.idx))out.hitE.set(best.idx,i+1);
     out.pts.push({x:q.x,y:q.y,kind:best.kind,idx:best.idx,last:i===n});
     if(best.kind==='enemy'&&S.eN==='axis'){ // 敵の判定はギザギザ(階段状)なので、当たった面は縦か横のどちらか
@@ -455,7 +515,8 @@ function trace(theta=S.theta,n=S.n){
       if(ax){best.nx=Math.sign(best.nx);best.ny=0}else{best.ny=Math.sign(best.ny);best.nx=0}
     }
     const dn=d.x*best.nx+d.y*best.ny;
-    d={x:d.x-2*dn*best.nx,y:d.y-2*dn*best.ny};p=q;
+    d={x:d.x-2*dn*best.nx,y:d.y-2*dn*best.ny};p=q;i++;
+    out.path.push({x:q.x,y:q.y,ty,hits:i});
   }
   return out;
 }
@@ -522,12 +583,16 @@ function render(c,v,cw,pr){
   c.strokeRect(il,it,ir-il,ib-it);c.globalAlpha=1;
   if(wallMode){c.fillStyle='#fff';const g=22*u,t=5*u,mx=(w.l+w.r)/2,my=(w.t+w.b)/2;
     c.fillRect(mx-g,it-t,2*g,2*t);c.fillRect(mx-g,ib-t,2*g,2*t);c.fillRect(il-t,my-g,2*t,2*g);c.fillRect(ir-t,my-g,2*t,2*g)}
-  const tr=trace();
+  const tr=trace();let path=tr.path;
   const onTarget=!!(S.target&&S.routes.length&&tr.pts.length===S.n+2);
   if(onTarget){ // 経路を着地点で打ち切る
     const a=tr.pts[S.n],b=tr.pts[S.n+1],r=segDist(S.target,a,b);
     if(r.s<1-1e-6)for(const [k,val] of tr.hitE)if(val===S.n+1)tr.hitE.delete(k);
     tr.pts[S.n+1]={x:a.x+(b.x-a.x)*r.s,y:a.y+(b.y-a.y)*r.s,kind:'target',last:true};
+    const end=tr.pts[S.n+1],Le=Math.hypot(end.x-a.x,end.y-a.y)+1e-6;
+    path=tr.path.filter(q=>q.hits<S.n||(q.hits===S.n&&Math.hypot(q.x-a.x,q.y-a.y)<=Le));
+    path.push({x:end.x,y:end.y,ty:path[path.length-1].ty,hits:S.n+1});
+    tr.sw=tr.sw.filter(q=>path.some(k=>k.x===q.x&&k.y===q.y));
   }
   // ブロック
   S.blocks.forEach((b,j)=>{
@@ -536,6 +601,14 @@ function render(c,v,cw,pr){
     c.strokeStyle=C.block;c.lineWidth=2*u;c.strokeRect(b.x,b.y,b.w,b.h);
     {const cell=S.W/8;c.lineWidth=1*u;c.beginPath();for(let gx=b.x+cell;gx<b.x+b.w-1;gx+=cell){c.moveTo(gx,b.y);c.lineTo(gx,b.y+b.h)}for(let gy=b.y+cell;gy<b.y+b.h-1;gy+=cell){c.moveTo(b.x,gy);c.lineTo(b.x+b.w,gy)}c.stroke()}
     if(S.mode==='block'&&j===S.selB){c.setLineDash([5*u,4*u]);c.strokeStyle='#fff';c.lineWidth=1.5*u;c.strokeRect(b.x-4*u,b.y-4*u,b.w+8*u,b.h+8*u);c.setLineDash([])}
+    c.globalAlpha=1;
+  });
+  // 撃種変化パネル
+  S.panels.forEach((b,j)=>{
+    c.globalAlpha=S.ss?.35:1;c.setLineDash([7*u,4*u]);
+    c.strokeStyle='#000';c.lineWidth=4*u;c.strokeRect(b.x,b.y,b.w,b.h);c.strokeStyle='#ffd34d';c.lineWidth=2*u;c.strokeRect(b.x,b.y,b.w,b.h);
+    c.setLineDash([]);
+    if(S.mode==='panel'&&j===S.selP){c.strokeStyle='#fff';c.lineWidth=1.5*u;c.strokeRect(b.x-4*u,b.y-4*u,b.w+8*u,b.h+8*u)}
     c.globalAlpha=1;
   });
   // 敵の当たり判定
@@ -572,7 +645,10 @@ function render(c,v,cw,pr){
     c.lineJoin='round';c.lineCap='round';
     line();c.strokeStyle='rgba(255,178,36,.13)';c.lineWidth=S.ball.r*2;c.stroke();
     line();c.strokeStyle='rgba(0,0,0,.75)';c.lineWidth=5.5*u*zf;c.stroke();
-    line();c.strokeStyle='#fff';c.lineWidth=2.5*u*zf;c.stroke();
+    for(let i=1;i<path.length;i++){ // 反射の区間は白、貫通の区間は水色
+      c.beginPath();c.moveTo(path[i-1].x,path[i-1].y);c.lineTo(path[i].x,path[i].y);
+      c.strokeStyle=path[i-1].ty==='pierce'?'#6fd0ff':'#fff';c.lineWidth=2.5*u*zf;c.stroke();
+    }
     for(let i=1;i<P.length;i++){ // 進行方向の矢じり
       const a=P[i-1],b=P[i],L=Math.hypot(b.x-a.x,b.y-a.y);if(L<30*u)continue;
       const dx=(b.x-a.x)/L,dy=(b.y-a.y)/L,mx=(a.x+b.x)/2,my=(a.y+b.y)/2,s=7*u;
@@ -597,6 +673,10 @@ function render(c,v,cw,pr){
     const T=S.target,k=9*u;c.strokeStyle='#000';c.lineWidth=5*u;c.beginPath();c.moveTo(T.x-k,T.y-k);c.lineTo(T.x+k,T.y+k);c.moveTo(T.x+k,T.y-k);c.lineTo(T.x-k,T.y+k);c.stroke();
     c.strokeStyle=C.enemy;c.lineWidth=2.5*u;c.stroke();
   }
+  for(const q of tr.sw){ // 撃種が変わった点
+    const k=9*u;c.beginPath();c.rect(q.x-k,q.y-k,2*k,2*k);c.fillStyle='rgba(255,211,77,.85)';c.fill();c.strokeStyle='#000';c.lineWidth=1.2*u;c.stroke();
+    c.fillStyle='#000';c.font=`700 ${11*u}px sans-serif`;c.textAlign='center';c.textBaseline='middle';c.fillText(q.to==='pierce'?'貫':'反',q.x,q.y+.5*u);
+  }
   // 自キャラ
   const b=S.ball;c.beginPath();c.arc(b.x,b.y,b.r,0,7);c.strokeStyle='#000';c.lineWidth=4.5*u;c.stroke();c.strokeStyle=C.ball;c.lineWidth=2.5*u;c.stroke();
   c.beginPath();c.arc(b.x,b.y,2.5*u,0,7);c.fillStyle=C.ball;c.fill();
@@ -608,7 +688,7 @@ function render(c,v,cw,pr){
 let focus=null;
 /* 撃つ向きが少しずれても同じ当たり方(同じ順で同じ壁・敵・ブロックに当たる)になる角度の幅を求める。
    実際のショットは数度ずれることがあるので、幅が広いルートほど再現しやすい。 */
-function hitSig(theta){return trace(theta,S.n).pts.slice(1).map(q=>q.kind+(q.idx==null?'':q.idx)).join(',')}
+function hitSig(theta){const t=trace(theta,S.n);return t.pts.slice(1).map(q=>q.kind+(q.idx==null?'':q.idx)).join(',')+'|'+t.sw.map(q=>q.idx).join(',')}
 function tolAt(theta){
   const base=hitSig(theta),stp=.1*Math.PI/180;
   const side=sgn=>{let k=0;while(k<50&&hitSig(theta+sgn*(k+1)*stp)===base)k++;return k/10};
@@ -636,6 +716,7 @@ function sync(){
   const land=S.am==='land';
   $('amFirst').setAttribute('aria-pressed',!land);$('amLand').setAttribute('aria-pressed',land);
   $('rNext').style.display=land?'':'none';$('rNext').disabled=S.routes.length<2;
+  $('ssChk').checked=S.ss;$('pDel').disabled=!S.panels[S.selP];
   $('fanBtn').setAttribute('aria-pressed',S.fan);$('zoomBtn').setAttribute('aria-pressed',S.zoom);
   $('tolOut').value=(S.pinch?'あいだに挟まるルート。':'')+'扇の幅 −'+(S.tol[0]>=5?'5以上':S.tol[0].toFixed(1))+'°〜＋'+(S.tol[1]>=5?'5以上':S.tol[1].toFixed(1))+'°';
   $('aHint').textContent=!land?'タップした場所へ向けて撃ちます。色付きの扇は「矢印の先端がこの中にあれば同じ当たり方になる」範囲で、緑は広め、黄は狭め、赤はごく狭いルートです。点線は反対側の延長線。拡大すると、線が通る床の模様を目印にできます。'
@@ -654,6 +735,7 @@ function sync(){
 /* ---------- タッチ操作 ---------- */
 function toImg(ev){const r=cv.getBoundingClientRect(),u=V.w/cssW;return {x:V.x+(ev.clientX-r.left)*u,y:V.y+(ev.clientY-r.top)*u}}
 function hitEnemy(p){let best=-1;const s=8*V.w/cssW;S.enemies.forEach((e,j)=>{if(Math.hypot(p.x-e.x,p.y-e.y)<=e.r+s&&(best<0||e.r<S.enemies[best].r))best=j});return best}
+function hitPanel(p){for(let j=S.panels.length-1;j>=0;j--){const b=S.panels[j];if(p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h)return j}return -1}
 function hitBlock(p){for(let j=S.blocks.length-1;j>=0;j--){const b=S.blocks[j];if(p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h)return j}return -1}
 function aimAt(p){
   const w=S.wall,r=S.ball.r;
@@ -666,8 +748,9 @@ cv.addEventListener('pointerdown',ev=>{
   ev.preventDefault();try{cv.setPointerCapture(ev.pointerId)}catch(e){}
   const p=toImg(ev);st={cx:ev.clientX,cy:ev.clientY,p,moved:false,o:null,idx:-1,hit:-1};
   if(S.mode==='aim'){S.routeIdx=0;aimAt(p)}
-  else if(S.mode==='ball'){st.o={...S.ball}}
+  else if(S.mode==='ball'){if(S.need){S.ball.x=p.x;S.ball.y=p.y;keepBall()}st.o={...S.ball}}
   else if(S.mode==='enemy'){st.hit=hitEnemy(p);if(st.hit>=0)S.selE=st.hit;st.idx=S.selE;if(S.enemies[st.idx])st.o={...S.enemies[st.idx]}}
+  else if(S.mode==='panel'){st.hit=hitPanel(p);if(st.hit>=0)S.selP=st.hit;st.idx=S.selP;if(S.panels[st.idx])st.o={...S.panels[st.idx]}}
   else if(S.mode==='block'){st.hit=hitBlock(p);if(st.hit>=0)S.selB=st.hit;st.idx=S.selB;if(S.blocks[st.idx])st.o={...S.blocks[st.idx]}}
   else if(S.mode==='wall'){const w=S.wall,ds={l:Math.abs(p.x-w.l),r:Math.abs(p.x-w.r),t:Math.abs(p.y-w.t),b:Math.abs(p.y-w.b)};
     st.edge=Object.keys(ds).sort((a,b)=>ds[a]-ds[b])[0];st.o={...w}}
@@ -681,6 +764,7 @@ cv.addEventListener('pointermove',ev=>{
   else if(!st.moved){return}
   else if(S.mode==='ball'){S.ball.x=st.o.x+dx;S.ball.y=st.o.y+dy;keepBall();focus={x:S.ball.x,y:S.ball.y}}
   else if(S.mode==='enemy'&&st.o){const e=S.enemies[st.idx];e.x=st.o.x+dx;e.y=st.o.y+dy;focus={x:e.x,y:e.y}}
+  else if(S.mode==='panel'&&st.o){const b=S.panels[st.idx];b.x=st.o.x+dx;b.y=st.o.y+dy;focus={x:b.x+b.w/2,y:b.y+b.h/2}}
   else if(S.mode==='block'&&st.o){const b=S.blocks[st.idx];b.x=st.o.x+dx;b.y=st.o.y+dy;focus={x:b.x,y:b.y}}
   else if(S.mode==='wall'){const w=S.wall,g=S.W*.1,e=st.edge;
     if(e==='l')w.l=clamp(st.o.l+dx,0,w.r-g);if(e==='r')w.r=clamp(st.o.r+dx,w.l+g,S.W);
@@ -708,12 +792,15 @@ function endDrag(){
   if(!st)return;
   if(!st.moved){
     if(S.mode==='enemy'&&st.hit<0){S.enemies.push({x:st.p.x,y:st.p.y,r:S.lastER});S.selE=S.enemies.length-1}
+    if(S.mode==='panel'&&st.hit<0){const pw=.135*S.W,ph=.115*S.W;S.panels.push({x:st.p.x-pw/2,y:st.p.y-ph/2,w:pw,h:ph});S.selP=S.panels.length-1}
     if(S.mode==='block'&&st.hit<0){const s=S.W/8,bw=s*S.lastBW,bh=s*S.lastBH;S.blocks.push({x:st.p.x-bw/2,y:st.p.y-bh/2,w:bw,h:bh});S.selB=S.blocks.length-1;snapBlock(S.blocks[S.selB])}
   }
   else if(S.mode==='block'&&st.o&&S.blocks[st.idx])snapBlock(S.blocks[st.idx]);
   if(S.mode==='ball'&&S.pIdx>=0)S.players[S.pIdx]={x:S.ball.x,y:S.ball.y};
   if(S.mode==='wall'||S.mode==='ball'){keepBall();save()}
+  const back=S.mode==='ball'&&S.need;if(S.mode==='ball')S.need=false;
   st=null;focus=null;lp.style.display='none';redraw();
+  if(back)document.querySelector('nav button[data-m="aim"]').click();
 }
 cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
 
@@ -726,6 +813,9 @@ document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()
 }));
 $('tReflect').onclick=()=>{S.type='reflect';save();draw()};
 $('tPierce').onclick=()=>{S.type='pierce';save();draw()};
+$('ssChk').onchange=ev=>{S.ss=ev.target.checked;draw()};
+$('pDel').onclick=()=>{if(S.selP>=0){S.panels.splice(S.selP,1);S.selP=S.panels.length-1;draw()}};
+$('pClr').onclick=()=>{S.panels=[];S.selP=-1;draw()};
 $('fanBtn').onclick=()=>{S.fan=!S.fan;draw()};
 $('zoomBtn').onclick=()=>{S.zoom=!S.zoom;layout()};
 $('amFirst').onclick=()=>{S.am='first';S.target=null;save();draw()};
